@@ -258,12 +258,38 @@ function roofMat(k){if(k==='H'&&HI){if(RM.H)return RM.H}else k=+k;if(RM[k])retur
  // fro-121 (v8): zblízka (< ~200 m od kamery) ostrý detail povrchu strechy z PBR textúry (jas štrku/fólie, mierka 2,5 m) — snímka dáva farbu,
  // detail ostrosť; pri 330 m a ďalej sa detail vytratí (snímka ako vo v7). ?rdet=0 vypne.
  const LB=window.RC_PBR&&RC_PBR.lib&&RC_PBR.lib(),DT=QS.get('rdet')!=='0'&&LB&&LB.roofs&&(LB.roofs.gravel||LB.roofs.membrane);
+ // fro-126: zblízka (snímka zväčšená, < ~0,9 texelu na pixel obrazovky) sa snímka strechy rekonštruuje bikubicky (Keys, a = −SHA, 9 vzoriek
+ // textureLod 0 + 4 na obmedzenie zvonenia) namiesto bilineárne — ostrejšie hrany škridiel, komínov a áut pri zábere 150 m bez ďalších dát; ďalej plynulo bilineárne.
+ // Strechy z 50 cm dlaždíc navyše čítajú 25 cm výrez všade, kde ich časť leží vo výreze (predtým len budovy celé vnútri). ?rshp=0 vypne (bilineárne ako pred fro-126), ?rshp=1 jemnejšie, 2,5 ostrejšie.
+ // Bikubicky len 25 cm snímka (výrez, v náhľade aj ?ortho=25): 50 cm/100 cm dlaždica pri 150 m (> 4 px na texel) nezíska nič viditeľné, len dlhší shader.
+ const SHA=QS.get('rshp')!=null?+QS.get('rshp'):2.0,HB=!!(HI&&k!=='H'),TS=SHA>0&&(k==='H'||RES===25);
  m.onBeforeCompile=sh=>{sh.uniforms.oMap=k==='H'?UH:U[k];sh.uniforms.oRect={value:new T3.Vector4(W/2-x0,H/2-y0,tw,th)};
   if(DT){sh.uniforms.oDet={value:DT.a};sh.uniforms.oDetA={value:Math.max(.05,(DT.avg[0]+DT.avg[1]+DT.avg[2])/3)};sh.fragmentShader='#define ODET\nuniform sampler2D oDet;uniform float oDetA;\n'+sh.fragmentShader}
+  if(HB){sh.uniforms.hMap=UH;sh.uniforms.hRect={value:new T3.Vector4(W/2-HI.r[0],H/2-HI.r[1],HI.r[2],HI.r[3])};sh.fragmentShader='#define OHB\nuniform sampler2D hMap;uniform vec4 hRect;\n'+sh.fragmentShader}
   sh.vertexShader='varying vec3 vWpO;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vWpO=(modelMatrix*vec4(transformed,1.0)).xyz;');
-  sh.fragmentShader='varying vec3 vWpO;uniform sampler2D oMap;uniform vec4 oRect;\n'+sh.fragmentShader.replace('#include <map_fragment>',
+  sh.fragmentShader=`varying vec3 vWpO;uniform sampler2D oMap;uniform vec4 oRect;
+vec3 oShp(sampler2D t,vec2 uv){vec3 c=texture2D(t,uv).rgb;${SHA>0?`vec2 ts=vec2(textureSize(t,0));
+ vec2 sq=uv*ts;float tpp=max(length(dFdx(sq)),length(dFdy(sq))),kk=1.0-smoothstep(.45,.9,tpp);
+ // pri silnom zväčšení (> ~4 px na texel, napr. 50 cm) by ostré jadro ukázalo kosoštvorcovú mriežku texelov -> len Catmull-Rom (a = −0,5)
+ if(kk>0.0){float a=-mix(.5,${SHA.toFixed(3)},smoothstep(.2,.32,tpp));vec2 sp=uv*ts,tp=floor(sp-.5)+.5,f=sp-tp,f1=1.0+f,g=1.0-f,g1=2.0-f;
+  vec2 w0=((a*f1-5.0*a)*f1+8.0*a)*f1-4.0*a,w1=((a+2.0)*f-(a+3.0))*f*f+1.0,w2=((a+2.0)*g-(a+3.0))*g*g+1.0,w3=((a*g1-5.0*a)*g1+8.0*a)*g1-4.0*a;
+  vec2 w12=w1+w2,t0=(tp-1.0)/ts,t3=(tp+2.0)/ts,t12=(tp+w2/w12)/ts;
+  vec3 r=(textureLod(t,vec2(t0.x,t0.y),0.0).rgb*w0.x+textureLod(t,vec2(t12.x,t0.y),0.0).rgb*w12.x+textureLod(t,vec2(t3.x,t0.y),0.0).rgb*w3.x)*w0.y
+   +(textureLod(t,vec2(t0.x,t12.y),0.0).rgb*w0.x+textureLod(t,vec2(t12.x,t12.y),0.0).rgb*w12.x+textureLod(t,vec2(t3.x,t12.y),0.0).rgb*w3.x)*w12.y
+   +(textureLod(t,vec2(t0.x,t3.y),0.0).rgb*w0.x+textureLod(t,vec2(t12.x,t3.y),0.0).rgb*w12.x+textureLod(t,vec2(t3.x,t3.y),0.0).rgb*w3.x)*w3.y;
+  // proti zvoneniu (svetlé/tmavé lemy pri hranách a JPEG blokoch): výsledok len v rozsahu 4 najbližších texelov
+  vec2 q0=floor(sp-.5)+.5;vec3 n0=textureLod(t,q0/ts,0.0).rgb,n1=textureLod(t,(q0+vec2(1.0,0.0))/ts,0.0).rgb,n2=textureLod(t,(q0+vec2(0.0,1.0))/ts,0.0).rgb,n3=textureLod(t,(q0+1.0)/ts,0.0).rgb;
+  r=clamp(r,min(min(n0,n1),min(n2,n3)),max(max(n0,n1),max(n2,n3)));
+  c=mix(c,r,kk);}`:''}
+ return c;}
+`+sh.fragmentShader.replace('#include <map_fragment>',
    `vec2 oUv=(vWpO.xz+oRect.xy)/oRect.zw;
- vec3 oc=texture2D(oMap,clamp(oUv,0.0,1.0)).rgb;
+ vec3 oc=${TS?'oShp(oMap,clamp(oUv,0.0,1.0))':'texture2D(oMap,clamp(oUv,0.0,1.0)).rgb'};
+ #ifdef OHB
+ {vec2 hUv=(vWpO.xz+hRect.xy)/hRect.zw;vec2 he=min(hUv,1.0-hUv)*hRect.zw;float hk=smoothstep(0.0,3.0,min(he.x,he.y));
+  vec3 hc=oShp(hMap,clamp(hUv,0.0,1.0));oc=mix(oc,hc,hk);${QS.get('rdbg')?'oc=mix(oc,vec3(0.,0.,1.),hk*.5);':''}}
+ #endif
+ ${QS.get('rdbg')?(k==='H'?'oc=mix(oc,vec3(0.,1.,0.),.5);':'{float tq=float(textureSize(oMap,0).x);oc=mix(oc,tq>1000.0?vec3(1.,1.,0.):vec3(1.,0.,0.),.35);}'):''}
  // snímka má zapečené slnko; scéna svieti znova -> mierne zosvetliť, aby strecha nebola tmavšia než okolie
  diffuseColor.rgb*=oc*1.12;
  #ifdef ODET
@@ -272,7 +298,7 @@ function roofMat(k){if(k==='H'&&HI){if(RM.H)return RM.H}else k=+k;if(RM[k])retur
   vec3 dt2=texture2D(oDet,vWpO.xz/9.7+.37).rgb;dl=dl*.6+dot(dt2,vec3(.333))*.4;
   diffuseColor.rgb*=mix(1.0,clamp(dl/oDetA,.55,1.5),w);}
  #endif`)};
- m.customProgramCacheKey=()=>'ortho_roof';RM[k]=m;return m}
+ m.customProgramCacheKey=()=>'ortho_roof'+(HB?'h':'')+(SHA>0?'s':'')+(TS?'t':'');RM[k]=m;return m}
 async function hiLoad(){if(!HI||!HI.u)return;const im=await img(HI.u);HI.u=null;
  const t=new T3.Texture(im);t.colorSpace=T3.SRGBColorSpace;t.flipY=false;t.anisotropy=C.MAXANI;t.generateMipmaps=true;t.minFilter=T3.LinearMipmapLinearFilter;t.wrapS=t.wrapT=T3.ClampToEdgeWrapping;t.needsUpdate=true;
  try{C.R.initTexture(t);t.source.data={width:im.width,height:im.height};im.src=''}catch(e){}UH.value=t;C.ST.orthoHiPx=im.width+' × '+im.height;C.mem('ortho 25 cm výrez')}

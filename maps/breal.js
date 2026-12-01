@@ -47,7 +47,9 @@ async function init(C){
  for(const k of Object.keys(P.roofs))LIB.roofs[k]=await set(R,M,P.roofs[k]);
  if(!window.V7)for(const k of Object.keys(P.extra))LIB.extra[k]=await set(R,M,P.extra[k]);
  // v7: detailná PBR sada zeme sa nenačíta (zem = snímka; detail do 400 m pri pohľade zhora nepomáha), dáta textúr z JS haldy preč
- if(window.V7){LIB.ground=null;for(const k of ['walls','roofs','extra','ground','leaves'])P[k]=k==='leaves'?null:{};P.sky=null;C.ST.pbrV7='albedo ≤ 512 px, bez sady zeme, bez starnutia'}
+ // fro-131 (v9): zem je generovaná -> sada zeme (jas 4 materiálov + normály) sa načíta aj vo v7
+ if(window.V9){const g=P.ground,tl=await texOf(g.lum,false,R,M),t1=await texOf(g.n01,false,R,M),t2=await texOf(g.n23,false,R,M);[tl,t1,t2].forEach(drop);LIB.ground={lum:tl.t,n01:t1.t,n23:t2.t}}
+ if(window.V7){if(!window.V9)LIB.ground=null;for(const k of ['walls','roofs','extra','ground','leaves'])P[k]=k==='leaves'?null:{};P.sky=null;C.ST.pbrV7='albedo ≤ 512 px, bez sady zeme, bez starnutia'}
  else{const g=P.ground,tl=await texOf(g.lum,false,R,M),t1=await texOf(g.n01,false,R,M),t2=await texOf(g.n23,false,R,M);[tl,t1,t2].forEach(drop);LIB.ground={lum:tl.t,n01:t1.t,n23:t2.t}}
  C.ST.pbrMs=Math.round(performance.now()-t0);C.ST.pbrAssets=(P.assets||[]).map(a=>a.id);
  return LIB}
@@ -203,13 +205,17 @@ async function init(c){C=c;T3=c.T3;W=c.W;H=c.H;
  const d=g.getImageData(0,0,i1.width,i1.height).data;C.free(cv);OVD=new Uint8Array(i1.width*i1.height*3);
  for(let i=0,j=0;i<d.length;i+=4,j+=3){OVD[j]=d[i];OVD[j+1]=d[i+1];OVD[j+2]=d[i+2]}
  OVD.w=i1.width;OVD.h=i1.height;delete O.st;
+ // fro-131 (v9): prehľad snímky = jediná textúra pre prelínanie pri oddialení (zem aj strechy)
+ if(window.V9&&window.RC_V9G)RC_V9G.far(C,i1);
  if(SITE&&RES){try{await script((window.RC_ORTHO_DIR||'')+'ortho25c/s'+SITE+'.js');C.ST.orthoHi=HI?('25 cm/px výrez '+HI.r[2]+' × '+HI.r[3]+' m'):'chýba'}catch(e){C.ST.errors.push('ortho25c: '+e.message)}}
  ok=true;C.mem('ortho mriežka');return true}
 // ---------- strechy: priama projekcia alebo tint podľa priemernej farby ----------
 function ovPix(x,y){const w=OVD.w,h=OVD.h,i=Math.max(0,Math.min(w-1,Math.floor(x/W*w))),j=Math.max(0,Math.min(h-1,Math.floor(y/H*h))),k=(j*w+i)*3;return [OVD[k],OVD[k+1],OVD[k+2]]}
 const ST_R={ortho:0,tint:0},SMP=[];
 // P = {pts:[[x,y]...],area}; vráti null (nechať v4) alebo {rmat, hex}
-function roof(P,roofType,hTot,pip){if(!ok||!OVD)return null;
+function roof(P,roofType,hTot,pip,bi){if(!ok||!OVD)return null;
+ // fro-131 (v9): strecha = PBR materiál podľa triedy × medián farby zo snímky (offline, v9/v9.js), žiadna projekcia fotky
+ if(window.V9&&window.RC_V9G&&bi!=null){const v=RC_V9G.roofOf(bi,roofType);if(v){ST_R.tint++;return {rmat:v.rmat,hex:v.hex}}}
  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const p of P.pts){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}
  // vzorky v mriežke ~1 m vnútri pôdorysu (najviac ~400), okraj 0,6 m vynechať (fasáda/tieň na snímke)
  const st=Math.max(1,Math.sqrt(P.area/400));let n=0,s=[0,0,0],s2=0;const L=[];
@@ -308,7 +314,7 @@ async function hiLoad(){if(!HI||!HI.u)return;const im=await img(HI.u);HI.u=null;
 // a uvoľní sa, keď z okolia záberu odíde (hysteréza 1,6 ×); 25 cm výrez miesta ostáva. Uniform dlaždice sa len prepne.
 const V7=!!window.V7,BASE={},HI50={},PEND=new Set();let SQ=null,STM=null;
 const NOST=QS.get('st')==='0';
-function stream(x,y,fw){if(!V7||!ok||!BASE[0]||NOST)return;SQ=[x,y,fw];clearTimeout(STM);STM=setTimeout(streamRun,120)}
+function stream(x,y,fw){if(window.V9||!V7||!ok||!BASE[0]||NOST)return;SQ=[x,y,fw];clearTimeout(STM);STM=setTimeout(streamRun,120)}
 async function streamRun(){if(!SQ)return;const [x,y,fw]=SQ,want=new Set(),keep=new Set(),tw=W/N,th=H/N;
  const add=(S,k1)=>{const hx=fw*.5*k1+40,hy=fw*.5*.62*k1+40;for(let j=0;j<N;j++)for(let i=0;i<N;i++){const x0=i*tw,y0=j*th;if(x0<x+hx&&x0+tw>x-hx&&y0<y+hy&&y0+th>y-hy)S.add(j*N+i)}};
  if(fw<=900){add(want,1.15);add(keep,1.6)}
@@ -320,7 +326,9 @@ async function streamRun(){if(!SQ)return;const [x,y,fw]=SQ,want=new Set(),keep=n
    if(SQ&&SQ[2]<=900){HI50[k]=t;U[k].value=t}else t.dispose()}catch(e){C.ST.errors.push('ortho50 stream: '+e.message)}
   PEND.delete(k)}
  C.ST.orthoStream={pending:PEND.size,hi:Object.keys(HI50).length,tiles50:Object.keys(HI50).map(Number).sort((a,b)=>a-b)}}
-async function ground(cMap,mask){if(!ok)return null;const O=window.ORTHO,dir=V7?'ortho100':'ortho'+RES;
+async function ground(cMap,mask){if(!ok)return null;
+ // fro-131 (v9): zem z mapy tried + farebnej mapy (bez dlaždíc snímky); chyba -> vzhľad v8
+ if(window.V9&&window.RC_V9G){try{return await RC_V9G.ground(C,script,N)}catch(e){console.warn('v9 zem',e);C.ST.errors.push('v9 zem: '+e.message);window.V9=false}}const O=window.ORTHO,dir=V7?'ortho100':'ortho'+RES;
  const meshes=[],t0=performance.now();let px=0;
  for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=i+'_'+j;
   try{await script((window.RC_ORTHO_DIR||'')+dir+'/t_'+k+'.js')}catch(e){C.ST.errors.push('ortho: '+e.message);continue}
@@ -334,7 +342,7 @@ async function ground(cMap,mask){if(!ok)return null;const O=window.ORTHO,dir=V7?
  C.ST.orthoTiles=meshes.length+' × '+(V7?'100 (v7 základ, 50 cm dočítavané)':RES)+' cm ('+(px/1e6).toFixed(1)+' Mpx, '+Math.round(performance.now()-t0)+' ms)';
  return meshes}
 // shader zeme v5: albedo = snímka; do ~60 m od kamery primiešať PBR detail v4 (jas + normála podľa triedy z cMap)
-function groundMat(tile,cMap,lib,GLSL_NOISE,mask){const m=new T3.MeshStandardMaterial({color:0xffffff,roughness:.95,metalness:0});
+function groundMat(tile,cMap,lib,GLSL_NOISE,mask){if(window.V9&&window.RC_V9G&&RC_V9G.ready())return RC_V9G.mat(tile,lib,GLSL_NOISE,mask);const m=new T3.MeshStandardMaterial({color:0xffffff,roughness:.95,metalness:0});
  const G=lib&&lib.ground;
  m.onBeforeCompile=sh=>{sh.uniforms.oMap=U[tile.j*N+tile.i];sh.uniforms.oRect={value:new T3.Vector4(tile.x0,tile.y0,tile.w,tile.h)};sh.uniforms.cMap={value:cMap};sh.uniforms.mMap={value:mask};
   if(HI){sh.uniforms.hMap=UH;sh.uniforms.hRect={value:new T3.Vector4(HI.r[0],HI.r[1],HI.r[2],HI.r[3])}}
@@ -407,6 +415,116 @@ function skirtPatch(mat){if(!ok)return;const E=window.ORTHO.edge,M=E.m,prev=mat.
  const k=mat.customProgramCacheKey?mat.customProgramCacheKey():'';mat.customProgramCacheKey=()=>k+'_orthoE';mat.needsUpdate=true}
 function done(){OVD=null;C&&C.ST&&(C.ST.orthoRoofs=ST_R.ortho+' projekcia / '+ST_R.tint+' tint',C.ST.roofSamples=SMP)}
 return {init,on,roof,pitch,roofMat,ground,groundMat,skirtPatch,done,stream,res:()=>RES};
+})();
+;
+/* fro-131 — bojisko zhora v9: zo snímky len FARBA a TRIEDA, všetko zblízka je generované a ostré.
+   Dáta: v9/v9.js (window.RC_V9: farby a triedy striech, farebná mapa zeme 3 m/px) a v9/k_i_j.js (mapa tried zeme 0,5 m/px na dlaždicu).
+   Zem: ostrá dlaždicová PBR textúra podľa triedy × farebný odtieň z farebnej mapy; hranice tried krátky prechod so šumom;
+   cesty z geometrie OSM (maska vozovky) tou istou technikou. Strechy: PBR materiál podľa triedy × medián farby zo snímky.
+   Pri oddialení (šírka záberu v mieste bodu 500 → 900 m) plynulé prelínanie na snímku (prehľad ortho_base 4096 px → 2400 × 2000)
+   na zemi aj strechách. Zapína sa window.V9 (hra) — bez neho sa nič nemení (vzhľad v8). */
+window.RC_V9G=(function(){'use strict';
+const U={fw:{value:620},dt:{value:1500},f0:{value:500},f1:{value:900}};
+let T3,C,W,H,FAR=null,COL=null,ROOF=null;const K={},KT={};
+window.RC_V9K=(k,u)=>{K[k]=u};
+const on=()=>!!(window.V9&&window.RC_V9);
+// kamera hry: šírka záberu v cieli a vzdialenosť kamery od cieľa (fwl = fw × vzdialenosť bodu / vzdialenosť cieľa)
+function setCam(fw,dt){U.fw.value=fw;U.dt.value=Math.max(1,dt)}
+// prehľad snímky (už načítaný pre CPU mriežku) -> jedna textúra celej mapy pre prelínanie zeme aj striech
+function far(c,im){if(!on())return;C=c;T3=c.T3;W=c.W;H=c.H;
+ const cv=c.cvs(Math.round(W),Math.round(H)),g=cv.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(im,0,0,cv.width,cv.height);
+ const t=new T3.CanvasTexture(cv);t.colorSpace=T3.SRGBColorSpace;t.flipY=false;t.anisotropy=Math.min(4,c.MAXANI);t.generateMipmaps=true;t.minFilter=T3.LinearMipmapLinearFilter;t.wrapS=t.wrapT=T3.ClampToEdgeWrapping;
+ try{c.R.initTexture(t);t.source.data={width:cv.width,height:cv.height};c.free(cv)}catch(e){}FAR=t}
+// strecha budovy i: trieda materiálu a medián farby zo snímky (bez projekcie fotky)
+const RMAT=['tile','tile','metal','shingle','gravel','green','metal'];
+function roofOf(i,pitched){if(!on())return null;
+ if(!ROOF){const s=atob(window.RC_V9.roof);ROOF=new Uint8Array(s.length);for(let k=0;k<s.length;k++)ROOF[k]=s.charCodeAt(k)}
+ const o=i*4;if(o+3>=ROOF.length)return null;const r=ROOF[o],g=ROOF[o+1],b=ROOF[o+2],k=ROOF[o+3];
+ let rmat=RMAT[k]||'gravel';if(!pitched&&(rmat==='tile'||rmat==='shingle'))rmat='membrane';if(pitched&&(rmat==='gravel'||rmat==='membrane'))rmat='metal';
+ // snímka má zapečené slnko a opar: jemné vyrovnanie jasu k albedu materiálu (ako tint v7), sýtosť ponechať
+ const ml=(r+g+b)/3,kk=Math.min(1.12,Math.max(.95,105/Math.max(30,ml)));
+ const hex='#'+[r,g,b].map(v=>Math.round(Math.min(255,v*kk)).toString(16).padStart(2,'0')).join('');
+ return {rmat,hex,cls:window.RC_V9.roofc[k]}}
+function img(u){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('obrázok v9'));i.src=u})}
+// zem: mapy tried dlaždíc (R8, najbližší bod — prechod rieši shader) + farebná mapa
+async function ground(c,script,N){C=c;T3=c.T3;W=c.W;H=c.H;const meshes=[],t0=performance.now();
+ const V=window.RC_V9,dir=(window.RC_ORTHO_DIR||'')+'v9/';
+ {const im=await img(V.col);const t=new T3.Texture(im);t.colorSpace=T3.SRGBColorSpace;t.flipY=false;t.generateMipmaps=true;t.minFilter=T3.LinearMipmapLinearFilter;t.magFilter=T3.LinearFilter;t.wrapS=t.wrapT=T3.ClampToEdgeWrapping;t.needsUpdate=true;
+  try{c.R.initTexture(t);t.source.data={width:im.width,height:im.height};im.src=''}catch(e){}COL=t;delete V.col}
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=i+'_'+j;
+  try{await script(dir+'k_'+k+'.js')}catch(e){c.ST.errors.push('v9: '+e.message);throw e}
+  const im=await img(K[k]);delete K[k];
+  const t=new T3.Texture(im);t.format=T3.RedFormat;t.colorSpace=T3.NoColorSpace;t.flipY=false;t.generateMipmaps=false;t.minFilter=t.magFilter=T3.NearestFilter;t.wrapS=t.wrapT=T3.ClampToEdgeWrapping;t.unpackAlignment=1;t.needsUpdate=true;
+  try{c.R.initTexture(t);t.source.data={width:im.width,height:im.height};im.src=''}catch(e){}KT[j*N+i]=t;
+  meshes.push({i,j,x0:W*i/N,y0:H*j/N,w:W/N,h:H/N});await c.tick()}
+ c.ST.v9={ground:N*N+' dlaždíc tried '+V.kpx.join(' × ')+' px ('+V.px_m+' m/px), farby '+V.col_m+' m/px',ms:Math.round(performance.now()-t0),far:!!FAR};
+ return meshes}
+// farba a váhy detailu triedy (lineárne). gW = (asfalt, tráva, dlažba, lesná pôda) — kanály jasu PBR sady zeme
+const GLSL=`
+void v9cls(float c,vec3 tn,out vec3 a,out vec4 w){
+ if(c<.5){a=tn;w=vec4(0.,1.,0.,0.);}
+ else if(c<1.5){a=tn*.82;w=vec4(0.,.5,0.,.5);}
+ else if(c<2.5){a=mix(vec3(.16,.115,.075),tn,.45);w=vec4(0.,0.,0.,1.);}
+ else if(c<3.5){a=vec3(.084,.088,.094);w=vec4(1.,0.,0.,0.);}
+ else if(c<4.5){a=mix(vec3(.30,.29,.265),tn,.35);w=vec4(0.,0.,1.,0.);}
+ else if(c<5.5){a=mix(vec3(.34,.31,.26),tn,.3);w=vec4(0.,0.,.6,.4);}
+ else if(c<6.5){a=vec3(.052,.12,.17);w=vec4(0.);}
+ else if(c<7.5){a=tn;w=vec4(0.,.6,.4,0.);}
+ else {a=vec3(.62,.62,.6);w=vec4(.4,0.,.6,0.);}
+}
+float v9k(sampler2D t,ivec2 p,ivec2 s){return floor(texelFetch(t,clamp(p,ivec2(0),s-1),0).r*255.0/16.0+.5);}`;
+function mat(tile,lib,GLSL_NOISE,mask){const m=new T3.MeshStandardMaterial({color:0xffffff,roughness:.95,metalness:0});const G=lib&&lib.ground;
+ m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,{kMap:{value:KT[tile.j*4+tile.i]},cMap:{value:COL},fMap:{value:FAR||COL},mMap:{value:mask},oRect:{value:new T3.Vector4(tile.x0,tile.y0,tile.w,tile.h)},
+   uFw:U.fw,uDt:U.dt,uF0:U.f0,uF1:U.f1});
+  if(G){sh.uniforms.gLum={value:G.lum};sh.uniforms.gN01={value:G.n01};sh.uniforms.gN23={value:G.n23}}
+  sh.vertexShader='varying vec3 vWpO;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vWpO=(modelMatrix*vec4(transformed,1.0)).xyz;');
+  sh.fragmentShader='varying vec3 vWpO;uniform sampler2D kMap,cMap,fMap,mMap;uniform vec4 oRect;uniform float uFw,uDt,uF0,uF1;'+(G?'uniform sampler2D gLum,gN01,gN23;':'')+'vec4 gW;vec2 gUv,gUv2;float gK,gGen,road;\n'+(GLSL_NOISE||'')+GLSL+'\n'+sh.fragmentShader
+  .replace('#include <map_fragment>',`
+ vec2 wq=vWpO.xz+vec2(${(W/2).toFixed(1)},${(H/2).toFixed(1)});
+ vec3 tn=texture2D(cMap,wq/vec2(${W.toFixed(1)},${H.toFixed(1)})).rgb;
+ // trieda: ručný bilineárny prechod medzi 4 najbližšími bodmi mapy (0,5 m), poloha rozkmitaná šumom -> krátky, nepravidelný okraj
+ vec2 kp=(wq-oRect.xy)*2.0;kp+=(vec2(vn2(wq*.7),vn2(wq*.7+vec2(5.3,1.7)))-.5)*1.6+(vec2(vn2(wq*3.1),vn2(wq*3.1+3.7))-.5)*.5;
+ ivec2 ks=textureSize(kMap,0);vec2 kb=floor(kp-.5);vec2 kf=smoothstep(.15,.85,kp-.5-kb);ivec2 ki=ivec2(kb);
+ vec3 a0,a1,a2,a3;vec4 w0,w1,w2,w3;
+ v9cls(v9k(kMap,ki,ks),tn,a0,w0);v9cls(v9k(kMap,ki+ivec2(1,0),ks),tn,a1,w1);v9cls(v9k(kMap,ki+ivec2(0,1),ks),tn,a2,w2);v9cls(v9k(kMap,ki+ivec2(1,1),ks),tn,a3,w3);
+ vec3 alb=mix(mix(a0,a1,kf.x),mix(a2,a3,kf.x),kf.y);gW=mix(mix(w0,w1,kf.x),mix(w2,w3,kf.x),kf.y);
+ // makro variácia (proti opakovaniu): pomalý šum jasu a mierne teplejšia/studenšia tráva
+ float mv=vn2(wq*.021)*.6+vn2(wq*.0063+9.1)*.4;alb*=.9+.2*mv;alb=mix(alb,alb*vec3(1.04,1.0,.92),gW.y*smoothstep(.4,.8,vn2(wq*.011+2.0))*.6);
+ // masky OSM: vozovka (vzdialenostné pole, ostrý okraj) = asfalt tou istou PBR technikou; tráva pod 3D stromom; voda
+ vec3 mk=texture2D(mMap,wq/vec2(${W.toFixed(1)},${H.toFixed(1)})).rgb;
+ float rdAA=max(fwidth(mk.r)*.75,.012);road=smoothstep(.55-rdAA,.55+rdAA,mk.r);
+ alb=mix(alb,vec3(.084,.088,.094),road);gW=mix(gW,vec4(1.,0.,0.,0.),road);
+ alb=mix(alb,alb*.72,smoothstep(.25,.6,mk.g)*.5*(1.0-road));
+ float wat=smoothstep(.3,.7,mk.b);alb=mix(alb,vec3(.052,.12,.17),wat);gW*=1.0-wat;
+ // prelínanie na snímku podľa šírky záberu v mieste bodu
+ float fwl=uFw*distance(vWpO,cameraPosition)/uDt;gGen=1.0-smoothstep(uF0,uF1,fwl);
+ vec3 ph=texture2D(fMap,wq/vec2(${W.toFixed(1)},${H.toFixed(1)})).rgb;
+ diffuseColor.rgb*=mix(ph,alb,gGen);
+ ${G?`if(gGen>0.0){
+  gUv=vWpO.xz/vec2(3.2,3.2);float rot=vn2(vWpO.xz*.013)*6.283;gUv2=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*vWpO.xz/7.7+vec2(17.3,4.1);
+  gK=smoothstep(.3,.7,vn2(vWpO.xz*.06+5.0));vec4 lm=mix(texture2D(gLum,gUv),texture2D(gLum,gUv2),gK*.7);
+  float wS=gW.x+gW.y+gW.z+gW.w,d=dot(lm*2.0,gW)+(1.0-wS);
+  diffuseColor.rgb*=mix(1.0,d,.8*gGen);}`:''}`)
+  .replace('#include <normal_fragment_maps>',G?`
+ if(gGen>0.0){vec4 a=mix(texture2D(gN01,gUv),texture2D(gN01,gUv2),gK*.7),b=mix(texture2D(gN23,gUv),texture2D(gN23,gUv2),gK*.7);
+  vec2 dn=(a.xy*2.0-1.0)*gW.x+(a.zw*2.0-1.0)*gW.y+(b.xy*2.0-1.0)*gW.z+(b.zw*2.0-1.0)*gW.w;
+  vec3 nw=normalize(vec3(dn.x*.9,1.0,-dn.y*.9));
+  normal=normalize(mix(normal,normalize((viewMatrix*vec4(nw,0.0)).xyz),.85*gGen));}`:'')
+  .replace('#include <opaque_fragment>',`
+ // snímka (len pri oddialení) má zapečené tiene: v tmavých tónoch neutralizovať ako v8, generovaná zem nie
+ {float L=dot(outgoingLight,vec3(.2126,.7152,.0722)),k=(1.0-smoothstep(.015,.2,L))*(1.0-road)*(1.0-gGen),rg=(outgoingLight.r+outgoingLight.g)*.5;
+  outgoingLight.b=mix(outgoingLight.b,min(outgoingLight.b,rg*.95),k);outgoingLight=mix(outgoingLight,vec3(L)*vec3(1.05,1.0,.9)*1.3,k*.5);}
+ #include <opaque_fragment>`)};
+ m.customProgramCacheKey=()=>'v9_ground'+(G?'p':'');return m}
+// strechy: pri oddialení prelínanie PBR strechy na snímku (rovnaký prah ako zem)
+function roofFar(m){if(!on()||!m||m.userData.v9far||!FAR)return m;m.userData.v9far=1;const prev=m.onBeforeCompile,pk=m.customProgramCacheKey?m.customProgramCacheKey.bind(m):()=>'';
+ m.onBeforeCompile=(sh,r)=>{if(prev)prev.call(m,sh,r);Object.assign(sh.uniforms,{fMap9:{value:FAR},uFw:U.fw,uDt:U.dt,uF0:U.f0,uF1:U.f1});
+  sh.vertexShader='varying vec3 vWp9;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vWp9=(modelMatrix*vec4(transformed,1.0)).xyz;');
+  sh.fragmentShader='varying vec3 vWp9;uniform sampler2D fMap9;uniform float uFw,uDt,uF0,uF1;\n'+sh.fragmentShader.replace('#include <alphamap_fragment>',`#include <alphamap_fragment>
+ {float fwl=uFw*distance(vWp9,cameraPosition)/uDt,kf=smoothstep(uF0,uF1,fwl);
+  if(kf>0.0)diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(fMap9,(vWp9.xz+vec2(${(W/2).toFixed(1)},${(H/2).toFixed(1)}))/vec2(${W.toFixed(1)},${H.toFixed(1)})).rgb*1.12,kf);}`)};
+ m.customProgramCacheKey=()=>pk()+'_v9far';m.needsUpdate=true;return m}
+return {on,setCam,far,roofOf,ground,mat,roofFar,U,ready:()=>on()&&!!COL};
 })();
 ;
 /* fro-105 — budovy realistického náhľadu v2: rozmanité fasády, okná ako samostatná geometria, historické stavby bez okien.
@@ -737,8 +855,8 @@ function stdBuilding(b,P,i){
  // farba strechy: OSM roof:colour (data.js bc), inak regionálna paleta materiálu
  let rpal=RPAL[rmat],rhex=RC_BC[i]?b.rcol:pick(rpal,h2(i,7));
  // fro-113: strecha zo snímky — nízka budova = priama zvislá projekcia, vysoká/posunutá = tint PBR materiálu priemernou farbou
- if(PG&&PG.gable){rmat=PG.red||PG.sat>.15?'tile':'metal';rhex=PG.hex;CNT.orthoRoof=(CNT.orthoRoof||0)+1}
- else if(window.RC_ORTHO&&window.RC_ORTHO.on()){const O=window.RC_ORTHO.roof(P,roof,hTot,pip);if(O){rmat=O.rmat;rhex=O.hex;CNT.orthoRoof=(CNT.orthoRoof||0)+1}}
+ if(PG&&PG.gable&&!window.V9){rmat=PG.red||PG.sat>.15?'tile':'metal';rhex=PG.hex;CNT.orthoRoof=(CNT.orthoRoof||0)+1}
+ else if(window.RC_ORTHO&&window.RC_ORTHO.on()){const O=window.RC_ORTHO.roof(P,roof,hTot,pip,i);if(O){rmat=O.rmat;rhex=O.hex;CNT.orthoRoof=(CNT.orthoRoof||0)+1}}
  const rcol=rgbJ(rhex,i+5,1);CNT.roofV.add(rmat+':'+rhex);
  const sokel=g==='garage'?null:{wall:g==='panel'||g==='shop'||g==='ind'?'panel':'stone',h:g==='old'?.9:.55,col:g==='panel'||g==='ind'?rgbJ('#8f8d88',i):rgbJ(g==='old'?'#b9b0a0':'#8e877c',i)};
  // výška z EUBUCCO/GHSL je po hrebeň: strecha najviac ~40 % (domy 50 %), inak by zjedla podlažia
@@ -957,7 +1075,7 @@ for(const k of Object.keys(BK)){const B=BK[k];if(!B)continue;tris+=B.p.length/9;
  if(k.startsWith('r_ortho')&&window.RC_ORTHO){flush(k,B,window.RC_ORTHO.roofMat(k.slice(7)));BK[k]=null;continue}
  // fro-107: fotografické PBR materiály (Poly Haven CC0) tam, kde sú; inak procedurálne z v2
  const PB=window.RC_PBR&&window.RC_PBR.lib()?(kind==='w'?window.RC_PBR.wallMat(mat):window.RC_PBR.roofMat(mat)):null;
- if(PB){flush(k,B,PB);BK[k]=null;continue}
+ if(PB){flush(k,B,kind==='r'&&window.V9&&window.RC_V9G?RC_V9G.roofFar(PB):PB);BK[k]=null;continue}
  if(kind==='w')flush(k,B,new T3.MeshStandardMaterial({map:wallTex(mat),vertexColors:true,roughness:mat==='glass'?.2:mat==='clad'?.55:.9,metalness:mat==='glass'?.25:mat==='clad'?.15:0,envMapIntensity:mat==='glass'?1.4:.6}));
  else flush(k,B,new T3.MeshStandardMaterial({map:roofTexK(mat),vertexColors:true,roughness:mat==='metal'?.5:.85,metalness:mat==='metal'?.2:0}));
  BK[k]=null}
@@ -1617,6 +1735,8 @@ function cam(S){
  sun.target.position.set(c.tx,ty,c.tz);sun.position.copy(sun.target.position).addScaledVector(d,1800);sun.shadow.normalBias=Math.max(.04,ext/1500*.6);
  const fw=c.dist*2*Math.tan(hfov(S)/2);S.brFw=fw;
  const k=[c.tx,c.tz,c.dist,c.yaw,c.pitch].map(v=>v.toFixed(2)).join();
+ // fro-131 (v9): prelínanie generovaného vzhľadu na snímku podľa šírky záberu
+ if(window.RC_V9G)RC_V9G.setCam(fw,c.dist);
  if(k!==S.brCamK){S.brCamK=k;S.brShadow=true;if(S.brW&&window.RC_ORTHO&&RC_ORTHO.stream)RC_ORTHO.stream(c.tx+S.W/2,c.tz+S.H/2,fw)}
 }
 // ---------- snímka ----------
@@ -1638,7 +1758,7 @@ function info(S){
  const w=S&&S.brW;if(!w)return {built:false,cached:Object.keys(WORLD).filter(k=>!k.startsWith('p_'))};
  const c=S.cs,R=V3.R;
  return {built:true,slug:w.sl,ms:w.ms,errors:w.ST.errors.slice(0,8),bld:w.ST.nBldData,bldScene:w.ST.nBldScene,trees:w.nTrees,ortho:w.ST.orthoTiles||'',orthoHi:w.ST.orthoHi||'',
-  stream:w.ST.orthoStream||null,pitchDeg:+(c.pitch>=CAM.p90-1e-4?90:c.pitch*180/Math.PI).toFixed(2),frameW:Math.round(S.brFw||0),fov:S.cam.fov,
+  stream:w.ST.orthoStream||null,v9:window.V9?(w.ST.v9||{on:true}):null,pitchDeg:+(c.pitch>=CAM.p90-1e-4?90:c.pitch*180/Math.PI).toFixed(2),frameW:Math.round(S.brFw||0),fov:S.cam.fov,
   tm:R.toneMapping,exp:R.toneMappingExposure,pr:R.getPixelRatio(),fadeCells:w.ST.treeFadeCells||0,inScene:!!w.G.real.parent};
 }
 return {build,drop,plain,detach,cam,tick:frame,info,CAM,LOOK,fw2d,hfov};

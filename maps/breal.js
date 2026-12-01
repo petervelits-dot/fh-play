@@ -336,12 +336,16 @@ function groundMat(tile,cMap,lib,GLSL_NOISE,mask){const m=new T3.MeshStandardMat
  // masky OSM: vozovka = čistý asfalt (žiadne ploché autá), pod 3D stromom tráva (koruna nie dvakrát), voda farbou v4
  vec3 mk=texture2D(mMap,wq/vec2(${W.toFixed(1)},${H.toFixed(1)})).rgb;
  float ol=dot(oc,vec3(.2126,.7152,.0722));
- oc=mix(oc,vec3(.088,.085,.080)*(.85+.3*clamp(ol*4.0,0.0,1.0)),smoothstep(.3,.8,mk.r)*.92);
+ // fro-125: R = vzdialenostné pole vozovky (okraj pri 0,55, 0,09 / m) -> ostrý okraj s vyhladením na 1 px obrazovky;
+ // asfalt neutrálne sivý (mierne studený proti teplému slnku), zo snímky len slabá zmena jasu, nie jej hnedý tón
+ float rdAA=max(fwidth(mk.r)*.75,.012),road=smoothstep(.55-rdAA,.55+rdAA,mk.r);
+ vec3 asp=vec3(.084,.088,.094)*(.93+.14*clamp(ol*4.0,0.0,1.0));
+ oc=mix(oc,asp,road);
  // fro-121: pásmo pri príjazdoch — nezelené (autá, spevnené pásy) na asfalt, zeleň ostáva
  // len „autové“ pixely: sýta farba (lineárna sýtosť > 0,5; červené, modré autá) alebo veľmi svetlé (biele autá) — sivé chodníky a zeleň ostávajú
  {float zn=smoothstep(.12,.18,mk.r),veg=smoothstep(0.0,.012,oc.g-max(oc.r*1.02,oc.b));
   float omx=max(oc.r,max(oc.g,oc.b)),osat=(omx-min(oc.r,min(oc.g,oc.b)))/max(omx,1e-3),car=max(smoothstep(.45,.6,osat),smoothstep(.42,.55,ol))*(1.0-veg);
-  oc=mix(oc,vec3(.088,.085,.080)*(.85+.3*clamp(ol*4.0,0.0,1.0)),zn*car*.9);${QS.get('mkdbg')?'oc=mix(oc,vec3(1.,0.,1.),zn*.5);oc=mix(oc,vec3(0.,1.,1.),smoothstep(.3,.8,mk.r)*.5);':''}}
+  oc=mix(oc,asp,zn*car*.9*(1.0-road));${QS.get('mkdbg')?'oc=mix(oc,vec3(1.,0.,1.),zn*.5);oc=mix(oc,vec3(0.,1.,1.),road*.5);':''}}
  oc=mix(oc,vec3(.058,.078,.036)*(.8+.6*clamp(ol*5.0,0.0,1.0)),smoothstep(.25,.6,mk.g)*.6);
  oc=mix(oc,vec3(.052,.12,.17),smoothstep(.3,.7,mk.b));
  // úplne zblízka (do ~30 m) je 50 cm/px rozmazané: primiešať farbu triedy z mapy v4 (dlažba, tráva, asfalt), PBR detail nižšie
@@ -355,7 +359,8 @@ function groundMat(tile,cMap,lib,GLSL_NOISE,mask){const m=new T3.MeshStandardMat
   diffuseColor.rgb*=mix(1.0,d,.75*gNear);}`:''}`)
    .replace('#include <opaque_fragment>',`
  // fro-116: tiene na zemi neutrálne — v tmavých tónoch (tieň zo snímky × tieň scény, svieti len modrá obloha HDRI) orezať modrú a mierne zosvetliť
- {float L=dot(outgoingLight,vec3(.2126,.7152,.0722)),k=1.0-smoothstep(.015,.2,L),rg=(outgoingLight.r+outgoingLight.g)*.5;
+ // fro-125: nie na vozovke — orezanie modrej robilo z tmavého asfaltu hnedý
+ {float L=dot(outgoingLight,vec3(.2126,.7152,.0722)),k=(1.0-smoothstep(.015,.2,L))*(1.0-road),rg=(outgoingLight.r+outgoingLight.g)*.5;
   outgoingLight.b=mix(outgoingLight.b,min(outgoingLight.b,rg*.95),k);
   outgoingLight=mix(outgoingLight,vec3(L)*vec3(1.05,1.0,.9)*1.3,k*.5);}
  #include <opaque_fragment>`)
@@ -1074,7 +1079,9 @@ async function ground(){
   // snímky (autá na parkovacích pásoch, ktoré OSM nemá), tráva a stromy ostávajú. Max (lighten), aby sa pásma nesčítali do „vozovky“.
   g.globalCompositeOperation='lighten';const ZN=bucket();for(const r of RRD)if((r.c===5||r.c===4)&&!r.br)ZN.add((Math.max(1.5,r.w||4)+(r.c===5?22:14)).toFixed(2),r.p);
   g.strokeStyle='rgb(60,0,0)';for(const [k,P] of ZN.M){g.lineWidth=+k;g.stroke(P)}
-  g.strokeStyle='rgb(230,0,0)';for(const [k,P] of CAR.M){g.lineWidth=+k;g.stroke(P)}
+  // fro-125: vozovka ako vzdialenostné pole (R = 0,55 − 0,09 × odstup od okraja v m, −3 … +3 m; max cez lighten = zjednotenie ciest);
+  // bilineárne čítanie dá ostrý okraj presne podľa geometrie cesty aj pri 0,5 px/m (predtým okraj = 1 pixel masky = 2 m šmuha)
+  for(let o=3;o>=-3;o--){g.strokeStyle='rgb('+Math.round((.55-.09*o)*255)+',0,0)';for(const [k,P] of CAR.M){g.lineWidth=Math.max(.5,+k+2*o);g.stroke(P)}}
   g.globalCompositeOperation='lighter';
   const PW=new Path2D();D.wp.forEach(p=>addP(PW,p,true));g.fillStyle='rgb(0,0,255)';g.fill(PW);
   const WLo=bucket();D.wl.forEach(l=>WLo.add(Math.max(3,l.w).toFixed(1),l.p));g.strokeStyle='rgb(0,0,255)';for(const [k,P] of WLo.M){g.lineWidth=+k;g.stroke(P)}
@@ -1528,6 +1535,10 @@ async function make(S,sl){
   sc:S.sc,R,MAXANI:R.capabilities.getMaxAnisotropy(),timed,tick:later,mem:()=>{},cvs,free,
   setSky:(c)=>{env.sky=c},setEnv:E=>{env.envT=E.envT;env.hz=E.hz.clone();const d=E.sun.clone();if(d.y<.47)d.y=.47;env.sun=d.normalize()}};
  await window.RC_BUILD_REAL(C);
+ // fro-125: textúry z plátna, ktoré ešte nie sú na GPU (okenný atlas, procedurálne steny dlaždice/obklad/sklo/drevo), najprv nahrať —
+ // uvoľnené plátno 0 × 0 by sa nahralo ako čierna textúra (čierne okná a steny = „čierne prerušované čiary pri pätách budov“)
+ {const up=new Set();G.real.traverse(o=>{if(!o.material)return;for(const m of Array.isArray(o.material)?o.material:[o.material])for(const k in m){const t=m[k];if(t&&t.isTexture&&t.image&&live.has(t.image))up.add(t)}});
+  for(const t of up){try{R.initTexture(t);t.source.data={width:t.image.width,height:t.image.height}}catch(e){ST.errors.push('textúra: '+e.message)}}ST.texUp=up.size}
  for(const c of live)free(c);
  // po nahratí na GPU uvoľniť JS kópie vrcholov (ako náhľad v8) — ohraničenia sa spočítajú vopred
  {function rel(){this.array=null}G.real.traverse(o=>{const g=o.geometry;if(!g||!g.attributes)return;if(!g.boundingSphere)g.computeBoundingSphere();

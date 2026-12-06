@@ -1648,70 +1648,132 @@ mem('obloha');
 };
 ;
 // =====================================================================
-//  fro-135 — SKÚŠKA: prekreslená letecká snímka (Scenario, štýl hry) ako zem vo výreze Trenčína. Len kresba.
-//  Zapína URL &scn=1 | &scn=2 (len bojisko Trenčín, len vzhľad v9 = ?breal predvolené). Bez parametra sa nič nemení.
-//  Dáta: maps/breal_<slug>/scn/scn.js → RC_SCN_DATA({slug, rect:[x0,y0,w,h] v metroch bojiska, url: JPEG data URI}).
-//  scn=1: 3D budovy ako vo v9, strecha = zvislá projekcia prekreslenej snímky, steny zafarbené podľa strechy.
-//  scn=2: v obdĺžniku bez 3D budov — nízky hranol pôdorysu (2–4 m), tmavšie steny, strecha priamo z obrázka.
-//  Stromy v obdĺžniku sa nestavajú (sú v obrázku); &scntr=1 ich nechá. Kolízie, pohyb, krytie a dostrely sa nemenia.
-//  Okraj obdĺžnika: prelínanie FE m do zeme v9.
+//  fro-135/136 — prekreslená letecká snímka (Scenario, štýl hry) ako zem a strechy bojiska. Len kresba.
+//  Zapína URL &scn=1 | &scn=2 (len vzhľad v9 = ?breal predvolené). Bez parametra sa nič nemení.
+//  Dáta formát v2 (tools/battlemap/realism/build_scn.py): maps/breal_<slug>/scn/scn.js → RC_SCN_DATA({v:2, cells, lo, mask, …})
+//   + bunky maps/breal_<slug>/scn/c_<i>_<j>.js → RC_SCN_T('i_j', data URI) — dočítavajú sa podľa kamery (SLOTS najbližších),
+//   vzdialené sa uvoľnia; inde (ďaleko od kamery) prehľad lo. &scnset=test číta scn_test/ (umelé dlaždice testu).
+//  scn=1: 3D budovy ako vo v9, strecha = zvislá projekcia snímky, steny zafarbené podľa strechy.
+//  scn=2: v pokrytí bez 3D budov — nízky hranol pôdorysu (2–4 m), tmavšie steny, strecha priamo z obrázka.
+//  Stromy v pokrytí sa nestavajú (sú v obrázku); &scntr=1 ich nechá. Kolízie, pohyb, krytie a dostrely sa nemenia.
+//  Okraj pokrytia: maska vzdialeností → prelínanie FE m do zeme v9 (&scnfe=, predvolene z dát 80 m);
+//  voliteľné doladenie okolia v9 v páse FO m (&scnfo=, 120 m): sýtosť &scnsat= a jas &scnlum= (1 = bez zmeny).
 // =====================================================================
 window.RC_SCN=(function(){'use strict';
 const QS=new URLSearchParams(location.search);
-const MODE=(q=>q==='1'||q==='2'?+q:0)(QS.get('scn')),KEEPTR=QS.get('scntr')==='1',FE=20;
-let D=null,TEX=null,CPU=null,ST={};
-window.RC_SCN_DATA=d=>{D=d};
+const MODE=(q=>q==='1'||q==='2'?+q:0)(QS.get('scn')),KEEPTR=QS.get('scntr')==='1',SET=QS.get('scnset')==='test'?'scn_test':'scn';
+const num=(k,d)=>{const v=parseFloat(QS.get(k));return isFinite(v)?v:d};
+// počet buniek naraz v plnom rozlíšení (sampler uniformy v shaderi zeme v9 — spolu s v9 ≤ 16 textúr)
+const SLOTS=4;
+let D=null,LO=null,MK=null,CPU=null,MCPU=null,ST={},C0=null,DIR='',FE=80;
+const TL={};window.RC_SCN_DATA=d=>{D=d};window.RC_SCN_T=(k,u)=>{TL[k]=u};
 const want=()=>MODE>0;
-const on=()=>MODE>0&&!!D&&!!TEX&&!!window.V9;
-const R=()=>D.rect;
+const on=()=>MODE>0&&!!D&&!!LO&&!!window.V9;
+function dir(slug){DIR='maps/breal_'+slug+'/'+SET+'/';return DIR}
 function img(u){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('obrázok scn'));i.src=u})}
-// načítanie: textúra (pôvodné rozlíšenie, ~6,8 px/m) + CPU kópia 2 px/m na farby stien
-async function load(C){if(!want()||!D||TEX||!window.V9)return false;const t0=performance.now();
- if(C.RC&&D.slug!==C.RC.slug){ST.err='iné mesto';return false}
- const im=await img(D.url),T3=C.T3,iw=im.width,ih=im.height;
- const r=D.rect,cw=Math.round(r[2]*2),ch=Math.round(r[3]*2),cv=C.cvs(cw,ch),g=cv.getContext('2d',{willReadFrequently:true});
- g.imageSmoothingQuality='high';g.drawImage(im,0,0,cw,ch);CPU={w:cw,h:ch,d:g.getImageData(0,0,cw,ch).data};C.free(cv);
- const t=new T3.Texture(im);t.colorSpace=T3.SRGBColorSpace;t.flipY=false;t.anisotropy=Math.min(8,C.MAXANI);t.generateMipmaps=true;
+function script(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=()=>{s.remove();res()};s.onerror=()=>{s.remove();rej(new Error('chýba '+src))};document.head.appendChild(s)})}
+// spoločné uniformy (zem aj strechy): sloty sa prepínajú len zmenou .value, bez prekladu shadera
+const U={gain:{value:num('scng',1.0)},lo:{value:null},loR:null,mk:{value:null},mkR:null,fe:null,adj:null,gut:{value:0},s:[],sr:[]};
+function tex(T3,im,ani){const t=new T3.Texture(im);t.colorSpace=T3.SRGBColorSpace;t.flipY=false;t.anisotropy=Math.min(ani,C0.MAXANI);t.generateMipmaps=true;
  t.minFilter=T3.LinearMipmapLinearFilter;t.magFilter=T3.LinearFilter;t.wrapS=t.wrapT=T3.ClampToEdgeWrapping;t.needsUpdate=true;
- try{C.R.initTexture(t);t.source.data={width:im.width,height:im.height};im.src=''}catch(e){}
- TEX=t;delete D.url;
- ST={mode:MODE,px:iw+' × '+ih,px_m:+(iw/r[2]).toFixed(2),rect:r.slice(),trees:KEEPTR?'ponechané':'vypnuté v obdĺžniku',ms:Math.round(performance.now()-t0),bld:0,treesSkipped:0};
- C.ST.scn=ST;return true}
-// vzdialenosť bodu dovnútra obdĺžnika (m; záporná = mimo)
-function inside(x,y){const r=R();return Math.min(x-r[0],r[0]+r[2]-x,y-r[1],r[1]+r[3]-y)}
-// budova patrí do obdĺžnika, ak je jej ťažisko aspoň v polovici prelínacieho pásu (inak ostáva v9)
-function bldIn(P){if(!on())return false;let cx=0,cy=0;for(const q of P.pts){cx+=q[0];cy+=q[1]}cx/=P.pts.length;cy/=P.pts.length;return inside(cx,cy)>FE/2}
-function skipTree(x,y){if(!on()||KEEPTR)return false;const k=inside(x,y)>FE/2;if(k)ST.treesSkipped++;return k}
-// medián farby pod pôdorysom (CPU kópia 2 px/m), okraj 0,5 m vynechaný
-function colOf(P,pip){const r=R();let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const p of P.pts){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}
+ try{C0.R.initTexture(t);t.source.data={width:im.width,height:im.height};im.src=''}catch(e){}return t}
+function rgbOf(C,im,keepA){const cv=C.cvs(im.width,im.height),g=cv.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
+ const d=g.getImageData(0,0,im.width,im.height).data;C.free(cv);const o=new Uint8Array(im.width*im.height*3);
+ for(let i=0,j=0;i<d.length;i+=4,j+=3){o[j]=d[i];o[j+1]=d[i+1];o[j+2]=d[i+2]}o.w=im.width;o.h=im.height;return o}
+// načítanie: index (prehľad + maska) pred stavbou budov; bunky až pri kamere (stream)
+async function load(C){if(!want()||!D||LO||!window.V9)return false;const t0=performance.now();C0=C;
+ if(C.RC&&D.slug!==C.RC.slug){ST.err='iné mesto';return false}
+ if(D.v!==2){ST.err='starý formát scn (treba build_scn.py v2)';return false}
+ const T3=C.T3;FE=num('scnfe',D.fe||80);
+ const li=await img(D.lo.url),mi=await img(D.mask.url);
+ CPU=rgbOf(C,li);MCPU=rgbOf(C,mi);
+ LO=tex(T3,li,8);
+ const mt=new T3.Texture(mi);mt.flipY=false;mt.generateMipmaps=false;mt.minFilter=mt.magFilter=T3.LinearFilter;mt.wrapS=mt.wrapT=T3.ClampToEdgeWrapping;mt.colorSpace=T3.NoColorSpace;mt.needsUpdate=true;
+ try{C.R.initTexture(mt);mt.source.data={width:mi.width,height:mi.height};mi.src=''}catch(e){}MK=mt;
+ const r=D.lo.rect,m=D.mask.rect;U.lo.value=LO;U.loR={value:new T3.Vector4(r[0],r[1],r[2],r[3])};U.mk.value=MK;U.mkR={value:new T3.Vector4(m[0],m[1],m[2],m[3])};
+ U.fe={value:new T3.Vector3(FE,num('scnfo',120),0)};U.adj={value:new T3.Vector2(num('scnsat',1),num('scnlum',1))};U.gut.value=D.cells.gut_m;
+ for(let s=0;s<SLOTS;s++){U.s.push({value:LO});U.sr.push({value:new T3.Vector4(-1e5,-1e5,1,1)})}
+ delete D.lo.url;delete D.mask.url;
+ const cs=D.cells;
+ ST={mode:MODE,v:2,set:SET,cells:cs.list.length,cell_m:cs.cell,px:cs.px+' × '+cs.px,px_m:cs.px_m,fmt:cs.fmt,cover:D.cover.slice(),fe:FE,
+  lo:D.lo.px.join(' × '),trees:KEEPTR?'ponechané':'vypnuté v pokrytí',ms:Math.round(performance.now()-t0),bld:0,treesSkipped:0,
+  slots:[],loads:0,frees:0,fails:0,msDec:0,gpuMB:0,idle:true};
+ gpu();C.ST.scn=ST;return true}
+function gpu(){const cs=D.cells,lo=D.lo.px;ST.gpuMB=Math.round((ST.slots.length*cs.px*cs.px+lo[0]*lo[1])*4*4/3/1048576)}
+// vzdialenosť bodu dovnútra pokrytia (m; ≤ 0 = mimo) z masky
+function inside(x,y){const m=D.mask,i=Math.floor((x-m.rect[0])/m.m),j=Math.floor((y-m.rect[1])/m.m);
+ if(i<0||j<0||i>=MCPU.w||j>=MCPU.h)return -1;const k=(j*MCPU.w+i)*3;return MCPU[k]>0?MCPU[k]:-MCPU[k+1]*2}
+// budova patrí do pokrytia, ak je jej ťažisko aspoň v polovici prelínacieho pásu (inak ostáva v9)
+function bldIn(P){if(!on()||!MCPU)return false;let cx=0,cy=0;for(const q of P.pts){cx+=q[0];cy+=q[1]}cx/=P.pts.length;cy/=P.pts.length;return inside(cx,cy)>FE/2}
+function skipTree(x,y){if(!on()||KEEPTR||!MCPU)return false;const k=inside(x,y)>FE/2;if(k)ST.treesSkipped++;return k}
+// medián farby pod pôdorysom z prehľadu (CPU kópia), okraj 0,5 m vynechaný
+function colOf(P,pip){if(!CPU)return [150,150,150];const r=D.lo.rect,kx=CPU.w/r[2],ky=CPU.h/r[3];let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+ for(const p of P.pts){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}
  const A=[[],[],[]],st=Math.max(.5,Math.sqrt(P.area/300));
  for(let y=y0+.5;y<y1-.5;y+=st)for(let x=x0+.5;x<x1-.5;x+=st){if(!pip(x,y,P.pts))continue;
-  const i=Math.max(0,Math.min(CPU.w-1,Math.floor((x-r[0])*2))),j=Math.max(0,Math.min(CPU.h-1,Math.floor((y-r[1])*2))),k=(j*CPU.w+i)*4;A[0].push(CPU.d[k]);A[1].push(CPU.d[k+1]);A[2].push(CPU.d[k+2])}
+  const i=Math.max(0,Math.min(CPU.w-1,Math.floor((x-r[0])*kx))),j=Math.max(0,Math.min(CPU.h-1,Math.floor((y-r[1])*ky))),k=(j*CPU.w+i)*3;A[0].push(CPU[k]);A[1].push(CPU[k+1]);A[2].push(CPU[k+2])}
  if(A[0].length<3)return [150,150,150];return A.map(a=>{a.sort((p,q)=>p-q);return a[a.length>>1]})}
 // farba steny z farby strechy (vertex color násobí PBR omietku): scn=1 polovica k svetlej omietke, scn=2 tmavšia
 function wallCol(rgb){const s=rgb.map(v=>Math.pow(v/255,2.2));
  if(MODE===2)return s.map(v=>Math.min(1,v*.55+.02));
  const pl=[.80,.77,.72];return s.map((v,k)=>Math.min(1,v*.5+pl[k]*.5))}
-// materiál strechy: zvislá projekcia prekreslenej snímky podľa svetových súradníc (bez PBR detailu, bez tieňov z fotky)
-let RM=null;
-function roofMat(T3,W,H){if(RM)return RM;const r=R();
- const m=new T3.MeshStandardMaterial({color:0xffffff,roughness:.85,metalness:0,envMapIntensity:.6});
- m.onBeforeCompile=sh=>{sh.uniforms.sMap={value:TEX};sh.uniforms.sRect={value:new T3.Vector4(W/2-r[0],H/2-r[1],r[2],r[3])};sh.uniforms.sGain=U.gain;
-  sh.vertexShader='varying vec3 vWpS;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vWpS=(modelMatrix*vec4(transformed,1.0)).xyz;');
-  sh.fragmentShader='varying vec3 vWpS;uniform sampler2D sMap;uniform vec4 sRect;uniform float sGain;\n'+sh.fragmentShader.replace('#include <map_fragment>',
-   'diffuseColor.rgb*=texture2D(sMap,clamp((vWpS.xz+sRect.xy)/sRect.zw,0.0,1.0)).rgb*sGain;')};
- m.customProgramCacheKey=()=>'scn_roof';RM=m;return m}
-// jas obrázka v scéne (snímka nemá zapečené tiene ani opar → bez zosvetlenia; &scng= na ladenie)
-const U={gain:{value:QS.get('scng')?+QS.get('scng'):1.0}};
-// GLSL do materiálu zeme v9: sk = váha obrázka (0 mimo, 1 vnútri, prelínanie FE m na okraji)
-function groundUniforms(T3,W,H){const r=R();return {scMap:{value:TEX},scRect:{value:new T3.Vector4(r[0],r[1],r[2],r[3])},scGain:U.gain}}
-const GLSL_DECL='uniform sampler2D scMap;uniform vec4 scRect;uniform float scGain;float scK;\n';
-// wq = metre bojiska; volá sa po výpočte alb/ph v shaderi v9
+// ---------- dočítavanie buniek podľa kamery ----------
+const SL=new Array(SLOTS).fill(null);let SQ=null,STM=null,BUSY=false;
+function cellRect(k){const cs=D.cells,[i,j]=k.split('_').map(Number),x0=cs.origin[0]+i*cs.cell,y0=cs.origin[1]+j*cs.cell;return [x0,y0,cs.cell,cs.cell]}
+function dist(k,x,y){const r=cellRect(k),dx=Math.max(r[0]-x,0,x-r[0]-r[2]),dy=Math.max(r[1]-y,0,y-r[1]-r[3]);return Math.hypot(dx,dy)}
+// x, y = cieľ kamery (m bojiska), fw = šírka záberu (m); vyberie SLOTS najbližších buniek do vzdialenosti ~záberu
+function stream(x,y,fw){if(!on())return;
+ // CPU kópie (farby stien, stromy) po stavbe budov netreba
+ if(CPU&&C0&&C0.ST&&C0.ST.nBldScene!=null){CPU=null}
+ SQ=[x,y,fw];ST.idle=false;clearTimeout(STM);STM=setTimeout(run,120)}
+function wanted(){const [x,y,fw]=SQ,R=Math.max(250,fw*1.1);
+ return D.cells.list.map(k=>[k,dist(k,x,y)]).filter(a=>a[1]<=R).sort((a,b)=>a[1]-b[1]).slice(0,SLOTS).map(a=>a[0])}
+async function run(){if(BUSY||!SQ)return;BUSY=true;
+ try{for(let guard=0;guard<SLOTS*2;guard++){const W=wanted(),miss=W.filter(k=>!SL.some(s=>s&&s.k===k));
+   // sloty mimo želaných buniek sa uvoľnia hneď (pamäť), aj keď ich nik nenahradí
+   for(let s=0;s<SLOTS;s++)if(SL[s]&&!W.includes(SL[s].k))free(s);
+   if(!miss.length)break;const k=miss[0],s=SL.indexOf(null);if(s<0)break;
+   const t0=performance.now();
+   try{await script(DIR+'c_'+k+'.js');const u=TL[k];delete TL[k];if(!u)throw new Error('prázdna bunka '+k);
+    const im=await img(u),t=tex(C0.T3,im,4);
+    if(!wanted().includes(k)){t.dispose();continue}
+    const r=cellRect(k),g=D.cells.gut_m;SL[s]={k,t};U.s[s].value=t;U.sr[s].value.set(r[0]-g,r[1]-g,r[2]+2*g,r[3]+2*g);ST.loads++;
+    ST.msDec=Math.round((ST.msDec*(ST.loads-1)+performance.now()-t0)/ST.loads)}
+   catch(e){ST.fails++;ST.lastErr=e.message;D.cells.list=D.cells.list.filter(q=>q!==k)}
+   ST.slots=SL.filter(Boolean).map(o=>o.k);gpu()}}
+ finally{BUSY=false;ST.slots=SL.filter(Boolean).map(o=>o.k);gpu();if(SQ&&wanted().some(k=>!SL.some(s=>s&&s.k===k)))STM=setTimeout(run,60);else ST.idle=true}}
+function free(s){const o=SL[s];if(!o)return;U.s[s].value=LO;U.sr[s].value.set(-1e5,-1e5,1,1);o.t.dispose();SL[s]=null;ST.frees++}
+// ---------- GLSL ----------
+// scnS(wq) → rgb snímky (bunka v slote, inak prehľad) a váha pokrytia (maska → smoothstep FE); scB = pás okolia v9 (doladenie farieb)
+function glslDecl(){let s='uniform sampler2D scLo,scMk;uniform vec4 scLoR,scMkR;uniform vec3 scFe;uniform vec2 scAdj;uniform float scGain,scGut;float scK,scB;\n';
+ for(let i=0;i<SLOTS;i++)s+='uniform sampler2D scS'+i+';uniform vec4 scR'+i+';\n';
+ s+='vec3 scnS(vec2 wq,vec2 gx,vec2 gy){vec2 mu=(wq-scMkR.xy)/scMkR.zw;vec2 md=texture2D(scMk,clamp(mu,0.0,1.0)).rg*255.0;\n'+
+  ' float inM=step(0.0,mu.x)*step(mu.x,1.0)*step(0.0,mu.y)*step(mu.y,1.0);scK=smoothstep(0.0,max(scFe.x,1.0),md.r)*inM;\n'+
+  ' scB=(1.0-step(.5,md.r))*(1.0-smoothstep(0.0,max(scFe.y,1.0),md.g*2.0))*inM;\n'+
+  ' if(scK<=0.0)return vec3(.5);vec2 u;vec3 c;\n';
+ // jediné vzorkovanie: bunka v slote (else-if), inak prehľad — mimo pokrytia nič (výkon)
+ for(let i=0;i<SLOTS;i++)s+=' '+(i?'else ':'')+'if((u=wq-scR'+i+'.xy,u.x>=scGut&&u.y>=scGut&&u.x<scR'+i+'.z-scGut&&u.y<scR'+i+'.w-scGut))c=textureGrad(scS'+i+',u/scR'+i+'.zw,gx/scR'+i+'.zw,gy/scR'+i+'.zw).rgb;\n';
+ s+=' else{vec2 lu=(wq-scLoR.xy)/scLoR.zw;c=textureGrad(scLo,lu,gx/scLoR.zw,gy/scLoR.zw).rgb;}\n';
+ return s+' return c*scGain;}\n'}
+function uniforms(){const o={scLo:U.lo,scMk:U.mk,scLoR:U.loR,scMkR:U.mkR,scFe:U.fe,scAdj:U.adj,scGain:U.gain,scGut:U.gut};
+ for(let i=0;i<SLOTS;i++){o['scS'+i]=U.s[i];o['scR'+i]=U.sr[i]}return o}
+function groundUniforms(){return uniforms()}
+// wq = metre bojiska; volá sa po výpočte alb/ph v shaderi v9 (mimo vetvenia — derivácie pre mipmapy)
 const GLSL_APPLY=`
- {vec2 sq=wq-scRect.xy;float de=min(min(sq.x,scRect.z-sq.x),min(sq.y,scRect.w-sq.y));scK=smoothstep(0.0,${FE.toFixed(1)},de);
-  if(scK>0.0){vec3 sc=texture2D(scMap,clamp(sq/scRect.zw,0.0,1.0)).rgb*scGain;alb=mix(alb,sc,scK);ph=mix(ph,sc,scK);gW*=1.0-scK;road*=1.0-scK;}}`;
-function info(){return on()?Object.assign({},ST):{mode:MODE,on:false,data:!!D,tex:!!TEX}}
-return {MODE,want,on,load,bldIn,skipTree,colOf,wallCol,roofMat,groundUniforms,GLSL_DECL,GLSL_APPLY,info,U,ST:()=>ST};
+ {vec2 sgx=dFdx(wq),sgy=dFdy(wq);vec3 sc=scnS(wq,sgx,sgy);
+  if(scB>0.0&&(scAdj.x!=1.0||scAdj.y!=1.0)){float sl=dot(alb,vec3(.2126,.7152,.0722));alb=mix(alb,max(mix(vec3(sl),alb,scAdj.x),0.0)*scAdj.y,scB);}
+  if(scK>0.0){alb=mix(alb,sc,scK);ph=mix(ph,sc,scK);gW*=1.0-scK;road*=1.0-scK;}}`;
+// materiál strechy: zvislá projekcia snímky podľa svetových súradníc (bez PBR detailu, bez tieňov z fotky)
+let RM=null;
+function roofMat(T3,W,H){if(RM)return RM;
+ const m=new T3.MeshStandardMaterial({color:0xffffff,roughness:.85,metalness:0,envMapIntensity:.6});
+ m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,uniforms());
+  sh.vertexShader='varying vec3 vWpS;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vWpS=(modelMatrix*vec4(transformed,1.0)).xyz;');
+  sh.fragmentShader='varying vec3 vWpS;\n'+glslDecl()+sh.fragmentShader.replace('#include <map_fragment>',
+   `{vec2 wq=vWpS.xz+vec2(${(W/2).toFixed(1)},${(H/2).toFixed(1)});diffuseColor.rgb*=scnS(wq,dFdx(wq),dFdy(wq));}`)};
+ m.customProgramCacheKey=()=>'scn_roof'+SLOTS;RM=m;return m}
+function info(){return on()?Object.assign({},ST,{slots:ST.slots.slice()}):{mode:MODE,on:false,data:!!D,lo:!!LO,err:ST.err||null}}
+return {MODE,SLOTS,want,on,load,dir,stream,bldIn,skipTree,colOf,wallCol,roofMat,groundUniforms,get GLSL_DECL(){return glslDecl()},GLSL_APPLY,info,U,ST:()=>ST,inside:(x,y)=>MCPU?inside(x,y):null};
 })();
 ;
 // =====================================================================
@@ -1818,7 +1880,9 @@ function cam(S){
  const k=[c.tx,c.tz,c.dist,c.yaw,c.pitch].map(v=>v.toFixed(2)).join();
  // fro-131 (v9): prelínanie generovaného vzhľadu na snímku podľa šírky záberu
  if(window.RC_V9G)RC_V9G.setCam(fw,c.dist);
- if(k!==S.brCamK){S.brCamK=k;S.brShadow=true;if(S.brW&&window.RC_ORTHO&&RC_ORTHO.stream)RC_ORTHO.stream(c.tx+S.W/2,c.tz+S.H/2,fw)}
+ if(k!==S.brCamK){S.brCamK=k;S.brShadow=true;if(S.brW&&window.RC_ORTHO&&RC_ORTHO.stream)RC_ORTHO.stream(c.tx+S.W/2,c.tz+S.H/2,fw);
+  // fro-136: bunky prekreslenej snímky (&scn) podľa kamery
+  if(S.brW&&window.RC_SCN&&RC_SCN.on())RC_SCN.stream(c.tx+S.W/2,c.tz+S.H/2,fw)}
 }
 // ---------- snímka ----------
 const FADE={ms:200,r:{tank:7,inf:10}};

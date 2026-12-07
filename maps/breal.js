@@ -1906,5 +1906,7 @@ function info(S){
   stream:w.ST.orthoStream||null,v9:window.V9?(w.ST.v9||{on:true}):null,pitchDeg:+(c.pitch>=CAM.p90-1e-4?90:c.pitch*180/Math.PI).toFixed(2),frameW:Math.round(S.brFw||0),fov:S.cam.fov,
   tm:R.toneMapping,exp:R.toneMappingExposure,pr:R.getPixelRatio(),fadeCells:w.ST.treeFadeCells||0,inScene:!!w.G.real.parent};
 }
-return {build,drop,plain,detach,cam,tick:frame,info,CAM,LOOK,fw2d,hfov};
+// fro-156: pôdorysy 3D budov (m bojiska J) pre kresbovú masku figúrok v 3d_battle_view.js (v3RB)
+function polys(){const RC=window.REAL_CITY;return RC&&RC.b?lines(RC.b,1,RC.q).map(r=>r.p):[]}
+return {build,drop,plain,detach,cam,tick:frame,info,CAM,LOOK,fw2d,hfov,polys};
 })();

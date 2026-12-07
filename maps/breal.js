@@ -1869,6 +1869,8 @@ function cam(S){
  const c=S.cs,cm=S.cam,sun=S.sun;if(cm.fov!==CAM.fov){cm.fov=CAM.fov;cm.updateProjectionMatrix()}
  c.pitch=Math.max(CAM.p70,Math.min(CAM.p90,c.pitch));c.dist=Math.max(fw2d(S,CAM.fwMin),Math.min(fw2d(S,S.W),c.dist));
  c.tx=Math.max(-S.W/2,Math.min(S.W/2,c.tx));c.tz=Math.max(-S.H/2,Math.min(S.H/2,c.tz));
+ // fro-157: záber nesmie ukázať tmavú prázdnotu za okrajom terénu — strop oddialenia a stred podľa stopy záberu (3d_battle_view.js)
+ if(typeof v3ViewClamp==='function')v3ViewClamp(S,c,fw2d(S,CAM.fwMin));
  const ty=v3H(c.tx+S.W/2,c.tz+S.H/2),cp=Math.cos(c.pitch);
  cm.position.set(c.tx+Math.sin(c.yaw)*cp*c.dist,ty+Math.sin(c.pitch)*c.dist,c.tz+Math.cos(c.yaw)*cp*c.dist);
  cm.lookAt(c.tx,ty,c.tz);cm.near=Math.max(.3,Math.min(5,c.dist/400));cm.far=9000;cm.updateProjectionMatrix();cm.updateMatrixWorld();

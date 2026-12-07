@@ -1649,7 +1649,8 @@ mem('obloha');
 ;
 // =====================================================================
 //  fro-135/136 — prekreslená letecká snímka (Scenario, štýl hry) ako zem a strechy bojiska. Len kresba.
-//  Zapína URL &scn=1 | &scn=2 (len vzhľad v9 = ?breal predvolené). Bez parametra sa nič nemení.
+//  Zapína URL &scn=1 | &scn=2 (len vzhľad v9 = ?breal predvolené). Bez parametra sa nič nemení — okrem rýchlej bitky
+//  ?boj=trencin, kde je scn=1 predvolené (fro-165, celé mesto 2 400 × 2 000 m); &scn=0 vypne.
 //  Dáta formát v2 (tools/battlemap/realism/build_scn.py): maps/breal_<slug>/scn/scn.js → RC_SCN_DATA({v:2, cells, lo, mask, …})
 //   + bunky maps/breal_<slug>/scn/c_<i>_<j>.js → RC_SCN_T('i_j', data URI) — dočítavajú sa podľa kamery (SLOTS najbližších),
 //   vzdialené sa uvoľnia; inde (ďaleko od kamery) prehľad lo. &scnset=test číta scn_test/ (umelé dlaždice testu).
@@ -1661,7 +1662,9 @@ mem('obloha');
 // =====================================================================
 window.RC_SCN=(function(){'use strict';
 const QS=new URLSearchParams(location.search);
-const MODE=(q=>q==='1'||q==='2'?+q:0)(QS.get('scn')),KEEPTR=QS.get('scntr')==='1',SET=QS.get('scnset')==='test'?'scn_test':'scn';
+// fro-165: rýchla bitka ?boj=trencin má snímku predvolene (scn=1, celé mesto); &scn=0 ju vypne
+const QBT=(QS.get('boj')||'').toLowerCase().trim()==='trencin';
+const MODE=(q=>q==='1'||q==='2'?+q:(q==null&&QBT?1:0))(QS.get('scn')),KEEPTR=QS.get('scntr')==='1',SET=QS.get('scnset')==='test'?'scn_test':'scn';
 const num=(k,d)=>{const v=parseFloat(QS.get(k));return isFinite(v)?v:d};
 // počet buniek naraz v plnom rozlíšení (sampler uniformy v shaderi zeme v9 — spolu s v9 ≤ 16 textúr)
 const SLOTS=4;
@@ -1671,12 +1674,19 @@ const want=()=>MODE>0;
 const on=()=>MODE>0&&!!D&&!!LO&&!!window.V9;
 function dir(slug){DIR='maps/breal_'+slug+'/'+SET+'/';return DIR}
 function img(u){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('obrázok scn'));i.src=u})}
+// fro-165: bunka cez ImageBitmap — WebP sa dekóduje mimo hlavného vlákna, nahratie do GPU potom ~10 ms (z Image ~60 ms,
+// lebo texImage2D z <img> dekóduje znova na hlavnom vlákne); bez createImageBitmap ostáva <img>
+async function bmp(u){if(typeof createImageBitmap!=='function')return img(u);
+ try{const c=u.indexOf(','),bs=atob(u.slice(c+1)),ar=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ar[i]=bs.charCodeAt(i);
+  return await createImageBitmap(new Blob([ar],{type:u.slice(5,u.indexOf(';'))}),{premultiplyAlpha:'none',colorSpaceConversion:'none'})}
+ catch(e){return img(u)}}
 function script(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=()=>{s.remove();res()};s.onerror=()=>{s.remove();rej(new Error('chýba '+src))};document.head.appendChild(s)})}
 // spoločné uniformy (zem aj strechy): sloty sa prepínajú len zmenou .value, bez prekladu shadera
 const U={gain:{value:num('scng',1.0)},lo:{value:null},loR:null,mk:{value:null},mkR:null,fe:null,adj:null,gut:{value:0},s:[],sr:[]};
-function tex(T3,im,ani){const t=new T3.Texture(im);t.colorSpace=T3.SRGBColorSpace;t.flipY=false;t.anisotropy=Math.min(ani,C0.MAXANI);t.generateMipmaps=true;
+// lin: bunky bez sRGB formátu (sRGB → lineárne až v shaderi, scnL) — generateMipmap pre SRGB8_ALPHA8 stojí na ANGLE/Metal ~25 ms navyše (fro-165)
+function tex(T3,im,ani,lin){const t=new T3.Texture(im);t.colorSpace=lin?T3.NoColorSpace:T3.SRGBColorSpace;t.flipY=false;t.anisotropy=Math.min(ani,C0.MAXANI);t.generateMipmaps=true;
  t.minFilter=T3.LinearMipmapLinearFilter;t.magFilter=T3.LinearFilter;t.wrapS=t.wrapT=T3.ClampToEdgeWrapping;t.needsUpdate=true;
- try{C0.R.initTexture(t);t.source.data={width:im.width,height:im.height};im.src=''}catch(e){}return t}
+ try{C0.R.initTexture(t);t.source.data={width:im.width,height:im.height};if(im.close)im.close();else im.src=''}catch(e){}return t}
 function rgbOf(C,im,keepA){const cv=C.cvs(im.width,im.height),g=cv.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
  const d=g.getImageData(0,0,im.width,im.height).data;C.free(cv);const o=new Uint8Array(im.width*im.height*3);
  for(let i=0,j=0;i<d.length;i+=4,j+=3){o[j]=d[i];o[j+1]=d[i+1];o[j+2]=d[i+2]}o.w=im.width;o.h=im.height;return o}
@@ -1695,11 +1705,13 @@ async function load(C){if(!want()||!D||LO||!window.V9)return false;const t0=perf
  for(let s=0;s<SLOTS;s++){U.s.push({value:LO});U.sr.push({value:new T3.Vector4(-1e5,-1e5,1,1)})}
  delete D.lo.url;delete D.mask.url;
  const cs=D.cells;
- ST={mode:MODE,v:2,set:SET,cells:cs.list.length,cell_m:cs.cell,px:cs.px+' × '+cs.px,px_m:cs.px_m,fmt:cs.fmt,cover:D.cover.slice(),fe:FE,
+ ST={mode:MODE,v:2,set:SET,cells:cs.list.length,cell_m:cs.cell,px:cs.px+' × '+cs.px,pxLo:Object.keys(cs.pxs||{}).length,px_m:cs.px_m,fmt:cs.fmt,cover:D.cover.slice(),fe:FE,
   lo:D.lo.px.join(' × '),trees:KEEPTR?'ponechané':'vypnuté v pokrytí',ms:Math.round(performance.now()-t0),bld:0,treesSkipped:0,
-  slots:[],loads:0,frees:0,fails:0,msDec:0,gpuMB:0,idle:true};
+  slots:[],loads:0,frees:0,fails:0,msDec:0,msUp:0,gpuMB:0,idle:true};
  gpu();C.ST.scn=ST;return true}
-function gpu(){const cs=D.cells,lo=D.lo.px;ST.gpuMB=Math.round((ST.slots.length*cs.px*cs.px+lo[0]*lo[1])*4*4/3/1048576)}
+// fro-165: bunka len z hrubých 600 m dlaždíc má menej px (cells.pxs[k], build_scn.py --adapt)
+const cpx=k=>(D.cells.pxs&&D.cells.pxs[k])||D.cells.px;
+function gpu(){const lo=D.lo.px;ST.gpuMB=Math.round((ST.slots.reduce((a,k)=>a+cpx(k)*cpx(k),0)+lo[0]*lo[1])*4*4/3/1048576)}
 // vzdialenosť bodu dovnútra pokrytia (m; ≤ 0 = mimo) z masky
 function inside(x,y){const m=D.mask,i=Math.floor((x-m.rect[0])/m.m),j=Math.floor((y-m.rect[1])/m.m);
  if(i<0||j<0||i>=MCPU.w||j>=MCPU.h)return -1;const k=(j*MCPU.w+i)*3;return MCPU[k]>0?MCPU[k]:-MCPU[k+1]*2}
@@ -1735,7 +1747,8 @@ async function run(){if(BUSY||!SQ)return;BUSY=true;
    if(!miss.length)break;const k=miss[0],s=SL.indexOf(null);if(s<0)break;
    const t0=performance.now();
    try{await script(DIR+'c_'+k+'.js');const u=TL[k];delete TL[k];if(!u)throw new Error('prázdna bunka '+k);
-    const im=await img(u),t=tex(C0.T3,im,4);
+    const im=await bmp(u),tu=performance.now(),t=tex(C0.T3,im,4,true);
+    ST.msUp=Math.round((ST.msUp*ST.loads+performance.now()-tu)/(ST.loads+1));
     if(!wanted().includes(k)){t.dispose();continue}
     const r=cellRect(k),g=D.cells.gut_m;SL[s]={k,t};U.s[s].value=t;U.sr[s].value.set(r[0]-g,r[1]-g,r[2]+2*g,r[3]+2*g);ST.loads++;
     ST.msDec=Math.round((ST.msDec*(ST.loads-1)+performance.now()-t0)/ST.loads)}
@@ -1745,14 +1758,14 @@ async function run(){if(BUSY||!SQ)return;BUSY=true;
 function free(s){const o=SL[s];if(!o)return;U.s[s].value=LO;U.sr[s].value.set(-1e5,-1e5,1,1);o.t.dispose();SL[s]=null;ST.frees++}
 // ---------- GLSL ----------
 // scnS(wq) → rgb snímky (bunka v slote, inak prehľad) a váha pokrytia (maska → smoothstep FE); scB = pás okolia v9 (doladenie farieb)
-function glslDecl(){let s='uniform sampler2D scLo,scMk;uniform vec4 scLoR,scMkR;uniform vec3 scFe;uniform vec2 scAdj;uniform float scGain,scGut;float scK,scB;\n';
+function glslDecl(){let s='vec3 scnL(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c));}\nuniform sampler2D scLo,scMk;uniform vec4 scLoR,scMkR;uniform vec3 scFe;uniform vec2 scAdj;uniform float scGain,scGut;float scK,scB;\n';
  for(let i=0;i<SLOTS;i++)s+='uniform sampler2D scS'+i+';uniform vec4 scR'+i+';\n';
  s+='vec3 scnS(vec2 wq,vec2 gx,vec2 gy){vec2 mu=(wq-scMkR.xy)/scMkR.zw;vec2 md=texture2D(scMk,clamp(mu,0.0,1.0)).rg*255.0;\n'+
   ' float inM=step(0.0,mu.x)*step(mu.x,1.0)*step(0.0,mu.y)*step(mu.y,1.0);scK=smoothstep(0.0,max(scFe.x,1.0),md.r)*inM;\n'+
   ' scB=(1.0-step(.5,md.r))*(1.0-smoothstep(0.0,max(scFe.y,1.0),md.g*2.0))*inM;\n'+
   ' if(scK<=0.0)return vec3(.5);vec2 u;vec3 c;\n';
  // jediné vzorkovanie: bunka v slote (else-if), inak prehľad — mimo pokrytia nič (výkon)
- for(let i=0;i<SLOTS;i++)s+=' '+(i?'else ':'')+'if((u=wq-scR'+i+'.xy,u.x>=scGut&&u.y>=scGut&&u.x<scR'+i+'.z-scGut&&u.y<scR'+i+'.w-scGut))c=textureGrad(scS'+i+',u/scR'+i+'.zw,gx/scR'+i+'.zw,gy/scR'+i+'.zw).rgb;\n';
+ for(let i=0;i<SLOTS;i++)s+=' '+(i?'else ':'')+'if((u=wq-scR'+i+'.xy,u.x>=scGut&&u.y>=scGut&&u.x<scR'+i+'.z-scGut&&u.y<scR'+i+'.w-scGut))c=scnL(textureGrad(scS'+i+',u/scR'+i+'.zw,gx/scR'+i+'.zw,gy/scR'+i+'.zw).rgb);\n';
  s+=' else{vec2 lu=(wq-scLoR.xy)/scLoR.zw;c=textureGrad(scLo,lu,gx/scLoR.zw,gy/scLoR.zw).rgb;}\n';
  return s+' return c*scGain;}\n'}
 function uniforms(){const o={scLo:U.lo,scMk:U.mk,scLoR:U.loR,scMkR:U.mkR,scFe:U.fe,scAdj:U.adj,scGain:U.gain,scGut:U.gut};

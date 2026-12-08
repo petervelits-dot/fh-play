@@ -1923,5 +1923,7 @@ function info(S){
 }
 // fro-156: pôdorysy 3D budov (m bojiska J) pre kresbovú masku figúrok v 3d_battle_view.js (v3RB)
 function polys(){const RC=window.REAL_CITY;return RC&&RC.b?lines(RC.b,1,RC.q).map(r=>r.p):[]}
-return {build,drop,plain,detach,cam,tick:frame,info,CAM,LOOK,fw2d,hfov,polys};
+// fro-180: pôdorysy s výškou (m) — zakrytie čaty budovou zo smeru kamery (v3Occl v 3d_battle_view.js, test t_v44_unit_road)
+function hpolys(){const RC=window.REAL_CITY;if(!RC||!RC.b||!RC.ba)return [];const BA=ints(RC.ba);return lines(RC.b,1,RC.q).map((r,i)=>({p:r.p,h:(BA[i*6]||0)/10}))}
+return {build,drop,plain,detach,cam,tick:frame,info,CAM,LOOK,fw2d,hfov,polys,hpolys};
 })();

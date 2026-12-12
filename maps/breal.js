@@ -1844,8 +1844,9 @@ return {MODE,SLOTS,NF,NM,PHONE,want,on,load,dir,stream,bldIn,skipTree,colOf,wall
 //  Svet sa postaví raz na mesto a pri ďalšej bitke sa len vloží do novej scény (kód náhľadu má jednorazové kroky).
 // =====================================================================
 window.BREAL_GAME=(function(){'use strict';
-// kamera v8 (fro-117/118/122): náklon 70–90°, predvolene 75°, zvislé FOV 30°, šírka záberu 150 m … celé bojisko
-const CAM={fov:30,p70:70*Math.PI/180,p90:1.5695,def:75*Math.PI/180,fwMin:150,fwDef:620};
+// kamera v8 (fro-117/118/122): náklon 70–90°, predvolene 75°, zvislé FOV 30°, šírka záberu fwMin … celé bojisko
+// fro-196: fwMin berie V3CAM.fwMin (3d_battle_view.js, jedno miesto); bez neho 90 m
+const CAM={fov:30,p70:70*Math.PI/180,p90:1.5695,def:75*Math.PI/180,get fwMin(){return typeof V3CAM!=='undefined'?V3CAM.fwMin:90},fwDef:620};
 // svetlo v8 = LOOK.v4 náhľadu (realism.js): Khronos PBR Neutral, slnko ~5 500 K, HDRI 1,0, redšia hmla vo farbe horizontu
 const LOOK={fog:.000105,hemi:[0xfff4e6,0x5a5240,.2],sun:3.2,sunCol:0xffe9d2,exp:1.15,env:1.0,shadow:2048,pr:1.5};
 const W0=()=>window.REAL_CITY.w,H0=()=>window.REAL_CITY.h;

@@ -1664,7 +1664,8 @@ window.RC_SCN=(function(){'use strict';
 const QS=new URLSearchParams(location.search);
 // fro-165: rýchla bitka ?boj=trencin má snímku predvolene (scn=1, celé mesto); &scn=0 ju vypne
 // fro-205: to isté pre 7 krajských miest vlny 1 (bez balíka scn ostane ticho v9)
-const QBT=['trencin','bratislava','trnava','nitra','zilina','banska_bystrica','presov','kosice'].includes((QS.get('boj')||'').toLowerCase().trim());
+// fro-211: Bratislava bez predvoleného scn — špička pamäte prehliadača 2,9–3,3 GB (limit 2,6, Košice 2,5–2,6); &scn=1 zapne
+const QBT=['trencin','trnava','nitra','zilina','banska_bystrica','presov','kosice'].includes((QS.get('boj')||'').toLowerCase().trim());
 const MODE=(q=>q==='1'||q==='2'?+q:(q==null&&QBT?1:0))(QS.get('scn')),KEEPTR=QS.get('scntr')==='1',SET=QS.get('scnset')==='test'?'scn_test':'scn';
 const num=(k,d)=>{const v=parseFloat(QS.get(k));return isFinite(v)?v:d};
 // fro-187: bunky v dvoch poliach textúr (sampler2DArray — 2 samplery namiesto 4, počet vrstiev neviaže limit 16 textúr):

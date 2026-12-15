@@ -1104,7 +1104,11 @@ const F223=!/[?&]f223=0(&|$)/.test(location.search);window.RC_F223={on:F223,rel3
 function scnBuilding(b,P,i){if(F223){const k=TG.k[i];if(k==='tower'||k==='chimney'||k==='wall'){RC_F223.spec++;return special(b,P,i,k||'church')}}const rgb=SCN.colOf(P,pip),col=SCN.wallCol(rgb);SCN.ST().bld++;
  if(SCN.MODE===2)return shell(b,P,{wall:'plaster',col,hTot:Math.max(2,Math.min(4,(b.h||6)*.3)),roof:0,rmat:'scn',rcol:[1,1,1],par:0,sokel:null});
  return stdBuilding(b,P,i,col)}
-for(const b of RBLD){const i=b.i,P=POL[i];if(!P)continue;let r=null;CURB=i;
+// fro-225: 3D len vo výseku bojiska (+ okraj) — hra nastaví window.RC_KEEP(x, y) podľa ťažiska; mimo neho plochá snímka s oparom.
+//  Bez RC_KEEP (náhľad, &f225=0) sa stavia všetko ako predtým. Budova na hranici sa kreslí celá, ak jej ťažisko je vnútri.
+const KEEP=typeof window.RC_KEEP==='function'?window.RC_KEEP:null;ST.f225Skip=0;
+function keepP(P){if(!KEEP)return true;let x=0,y=0;for(const q of P.pts){x+=q[0];y+=q[1]}const k=KEEP(x/P.pts.length,y/P.pts.length);if(!k)ST.f225Skip++;return k}
+for(const b of RBLD){const i=b.i,P=POL[i];if(!P)continue;if(!keepP(P))continue;let r=null;CURB=i;
  // fro-223: kúsok relácie, ktorého väčšina leží v inej (skoršej) budove, sa nekreslí druhýkrát
  if(F223&&TG.rel&&TG.rel[i]&&covBy(P,i,i,120).f>=.5){RC_F223.relSkip++;continue}
  try{const k=TG.k[i];r=SCN&&SCN.bldIn(P)?scnBuilding(b,P,i):k?special(b,P,i,k):(GRP[i]==='church'?special(b,P,i,'church'):stdBuilding(b,P,i))}catch(e){r=null;if(ST.errors.length<5)ST.errors.push('budova '+i+': '+e.message)}
@@ -1112,7 +1116,7 @@ for(const b of RBLD){const i=b.i,P=POL[i];if(!P)continue;let r=null;CURB=i;
 ST.nBldScene=ok;CURB=-1;
 window.RC_VARS.wcell=WCELL;
 // hradby bez tagu building, časti budov (building:part) vyššie ako 12 m, komíny
-for(const w of TG.walls||[]){const P=norm(w.p);if(P)try{wallPoly(P.pts,w.h||7,Math.round(P.pts[0][0]*31+P.pts[0][1]));CNT.spec.hradba=(CNT.spec.hradba||0)+1}catch(e){ST.errors.push('hradba: '+e.message)}}
+for(const w of TG.walls||[]){const P=norm(w.p);if(P&&keepP(P))try{wallPoly(P.pts,w.h||7,Math.round(P.pts[0][0]*31+P.pts[0][1]));CNT.spec.hradba=(CNT.spec.hradba||0)+1}catch(e){ST.errors.push('hradba: '+e.message)}}
 // fro-224: building:part ≥ 12 m podľa nadradenej budovy (geometricky: budova, v ktorej leží väčšina pôdorysu časti):
 //  - kostol/katedrála/kaplnka, hrad, veža, ruina, pamätník (TG.k alebo trieda kostol) → pôvodný podrobný štýl (special … 'tower'),
 //    rovnako kompaktná (≤ 260 m²) časť starej budovy vyššia o ≥ 6 m ako budova (veža radnice, kostolná veža bez tagu);
@@ -1136,7 +1140,7 @@ function partStd(p,P,j){const B=RBLD[j],fb={i:j,cls:B.cls,h:p.h,roof:0,ang:B.ang
 // &f215=0 = stav pred fro-215.
 const F215=!/[?&]f215=0(&|$)/.test(location.search),F215C=['#dcd8cf','#d2d4d4','#e3ddd0','#c9cdd0','#d8d0c2'];
 window.RC_F215={on:F215,parts:0,old:0};
-for(const p of TG.parts||[]){if(p.k==='part'&&p.h<12)continue;const P=norm(p.p);if(!P)continue;
+for(const p of TG.parts||[]){if(p.k==='part'&&p.h<12)continue;const P=norm(p.p);if(!P||!keepP(P))continue;
  // fro-223: časť (building:part) väčšinou vnútri budovy, ktorá už má vlastnú strechu, a nie o > 4 m vyššia = dvojitá geometria
  // (plochý hranol trčal zo šikmej strechy) → nekreslí sa; vyššie časti (veže, kupoly) ostávajú
  if(F223&&p.k==='part'){const c=covBy(P,-1,1e9,150);if(c.f>=.5&&p.h<=c.h+4){RC_F223.partSkip++;continue}}const fake={i:100000+Math.round(P.pts[0][0]*7),h:p.h,ang:0,roof:p.rs==='pyramidal'?2:0};
@@ -1147,7 +1151,7 @@ for(const p of TG.parts||[]){if(p.k==='part'&&p.h<12)continue;const P=norm(p.p);
  if(F215&&p.k==='part'){try{const hi=p.h>=40;shell(fake,P,{wall:hi?'glass':'plaster',col:rgbJ(hi?'#aeb8c0':pick(F215C,h2(fake.i,3)),fake.i),hTot:p.h,roof:0,rmat:'gravel',rcol:rgbJ('#8f8d88',fake.i),par:.4,sokel:null});RC_F215.parts++}catch(e){ST.errors.push('časť: '+e.message)}continue}
  RC_F215.old++;
  try{special(fake,P,fake.i,p.k==='church'?'church':p.k==='castle'?'castle':'tower')}catch(e){ST.errors.push('časť: '+e.message)}}
-for(const c of TG.chim||[]){const g=new T3.CylinderGeometry(c.r*.55,c.r,c.h,18,1,true);g.translate(c.x-W/2,hAt(c.x,c.y)+c.h/2-.5,c.y-H/2);
+for(const c of TG.chim||[]){if(KEEP&&!KEEP(c.x,c.y))continue;const g=new T3.CylinderGeometry(c.r*.55,c.r,c.h,18,1,true);g.translate(c.x-W/2,hAt(c.x,c.y)+c.h/2-.5,c.y-H/2);
  const m=new T3.Mesh(g,new T3.MeshStandardMaterial({color:c.k==='chimney'?0x9a948c:0xc8c4bc,roughness:.9}));m.castShadow=m.receiveShadow=true;m.name='komin';G.real.add(m);CNT.chim++}
 
 // ======================= zlúčenie do meshov podľa materiálu =======================
@@ -1662,7 +1666,10 @@ async function trees7(){
  let nF=0,nSkip=0;const trunks=[];
  for(let i=0;i<RTR.length;i++){const t=RTR[i],ty=t.t>2?0:t.t,fo=isForest(t),r=hash(i*7+3);
   // fro-135: v obdĺžniku prekreslenej snímky (&scn) sú stromy už v obrázku
-  if(window.RC_SCN&&RC_SCN.skipTree(t.x,t.y))continue;if(fo)nF++;
+  if(window.RC_SCN&&RC_SCN.skipTree(t.x,t.y))continue;
+  // fro-225: mimo výseku bojiska (window.RC_KEEP z hry) žiadne 3D stromy — sú v plochej snímke
+  if(typeof window.RC_KEEP==='function'&&!window.RC_KEEP(t.x,t.y)){ST.f225TreeSkip=(ST.f225TreeSkip||0)+1;continue}
+  if(fo)nF++;
   const sp=ty===2?3:ty===1?(hash(i*11+5)<.4?1:2):fo?(r<.62?0:r<.92?1:3):(r<.45?0:r<.85?1:3);
   cell(t.x,t.y).it.push({x:t.x,y:t.y,s:t.s,sp,fo,i,co:ty===1,bz:ty!==2&&sp===3});
   // okraj lesa: krík smerom von (podrast vo vnútri lesa zhora nevidno -> vynechaný)
@@ -1699,6 +1706,8 @@ async function trees7(){
  window.RC_TLOD=cam=>{const p=cam.position,lr=LR*((window.RC_CAMF&&RC_CAMF.k)||1);let n=0;for(const c of LOD){const dx=c.x-p.x,dz=c.z-p.z,dy=c.y-p.y,nr=dx*dx+dz*dz+dy*dy<lr*lr;if(nr)n++;for(const m of c.near)m.visible=nr;c.far.visible=!nr}ST.treeCellsNear=n};
  ST.nTrees=nI;ST.treeTilted=nTilt;ST.nTreesLes=nF;ST.nTreesData=RTR.length;ST.treeCells=LOD.length;ST.treeTrisNear=Math.round(tt);ST.treeTrunks=trunks.length;ST.treesV7='koruny zhora, bunky '+CELL+' m, LOD '+LR+' m';
 }
+// fro-225: hra pri inom výseku v tom istom meste prestaví len budovy a stromy (src/breal/game.js)
+if(window.V7)window.RC_TREES7=trees7;
 {const t=performance.now();try{await (window.V7?trees7():trees())}catch(e){console.error('real_stromy',e);ST.errors.push('real_stromy: '+e.message)}ST.buildMs.real_stromy=Math.round(performance.now()-t)}mem('stromy');await tick();
 
 // ---------------- obloha a svetlo: gradientová kupola (zenit → horizont → opar) so slnečným kotúčom ----------------
@@ -1927,6 +1936,45 @@ const CAM={fov:30,p70:70*Math.PI/180,p90:1.5695,def:75*Math.PI/180,get fwMin(){r
 // svetlo v8 = LOOK.v4 náhľadu (realism.js): Khronos PBR Neutral, slnko ~5 500 K, HDRI 1,0, redšia hmla vo farbe horizontu
 const LOOK={fog:.000105,hemi:[0xfff4e6,0x5a5240,.2],sun:3.2,sunCol:0xffe9d2,exp:1.15,env:1.0,shadow:2048,pr:1.5};
 const W0=()=>window.REAL_CITY.w,H0=()=>window.REAL_CITY.h;
+// fro-225 (Peter 15. 12., skúška na krajských mestách): 3D (budovy, stromy) len vo výseku bojiska (realFrame, ~800 × 500 m)
+//  + okraj WIN.M m; mimo neho plochá snímka (scn, inak ortho) s oparom: stmavenie, menej sýtosti, rozmazanie (WIN.k),
+//  plynulý prechod cez WIN.tr m. Len kresba — kolízie, pohyb aj dáta budov (polys/hpolys) ostávajú celé.
+//  Predvolene VYPNUTÉ (zapnutie natrvalo rozhodne Peter): &f225=1 zapne, &f225=0 vypne; ladenie window.RC_F225 (WIN).
+// photo: mimo výseku snímka namiesto generovanej zeme v9 — meranie fro-225: na M1 headless špičky ~130 ms pri posúvaní (24–32 fps),
+//  preto predvolene 0 (zem v9 + opar, plynulé); &f225p=1 zapne (rozhodne Peter, DECISIONS_NEEDED). V pokrytí scn je obrázok scn tak či tak.
+const WIN={def:false,M:150,tr:60,k:.3,dark:.26,sat:.38,blur:2.2,photo:new URLSearchParams(location.search).get('f225p')==='1'};
+const F225=(q=>q==='1'?true:q==='0'?false:WIN.def)(new URLSearchParams(location.search).get('f225'));
+// výsek v metroch bojiska J: stred, os útoku ex (jednotkový), polovičné rozmery s okrajom; null = celé mesto
+function winOf(){
+ if(!F225)return null;const F=B&&B.real&&B.real.F;if(!F||!F.ex)return null;
+ const ww=BREAL.winW,wh=BREAL.winH,u=F.u0+ww/2,v=F.v0+wh/2;
+ return {x:F.cx+u*F.ex.x+v*F.ey.x,y:F.cy+u*F.ex.y+v*F.ey.y,ax:F.ex.x,ay:F.ex.y,hu:ww/2+WIN.M,hv:wh/2+WIN.M};
+}
+const winKey=w=>w?[w.x,w.y,w.ax*1e3,w.ay*1e3].map(v=>Math.round(v)).join(','):'all';
+// bod (m) vo výseku s okrajom?
+function winIn(w,x,y){const dx=x-w.x,dy=y-w.y;return Math.abs(dx*w.ax+dy*w.ay)<=w.hu&&Math.abs(-dx*w.ay+dy*w.ax)<=w.hv}
+// zdieľané uniformy oparu (všetky dlaždice zeme v9): hzR = stred (3D x, z) + os, hzS = polrozmery, prechod, sila (0 = vypnutý)
+const HZ={R:{value:null},S:{value:null},P:{value:null},G:{value:1}};
+function hzSet(w,Wd,Hd){if(!HZ.R.value)return;
+ if(!w){HZ.S.value.set(1e7,1e7,1,0);return}
+ HZ.R.value.set(w.x-Wd/2,w.y-Hd/2,w.ax,w.ay);HZ.S.value.set(w.hu,w.hv,WIN.tr,WIN.k>0?1:0);HZ.P.value.set(WIN.dark,WIN.sat,WIN.blur,WIN.k/.3);HZ.G.value=WIN.photo?1:0}
+// opar do materiálu zeme v9 (obal RC_V9G.mat; náhľad a vzhľad v8 bez zmeny): mimo výseku snímka namiesto generovanej zeme
+function hzMat(m){const prev=m.onBeforeCompile,pk=m.customProgramCacheKey?m.customProgramCacheKey.bind(m):()=>'';
+ m.onBeforeCompile=(sh,r)=>{prev.call(m,sh,r);Object.assign(sh.uniforms,{hzR:HZ.R,hzS:HZ.S,hzP:HZ.P,hzG:HZ.G});let f=sh.fragmentShader;
+  const a='float fwl=uFw*distance(vWpO,cameraPosition)/uDt;gGen=1.0-smoothstep(uF0,uF1,fwl);',b='vec3 ph=texture2D(fMap,wq/vec2(',c='vec2 sgx=dFdx(wq),sgy=dFdy(wq);';
+  if(!f.includes(a)||!f.includes(b)){window.RC_F225.err='shader zeme v9 bez očakávaných riadkov';return}
+  f='uniform vec4 hzR,hzS,hzP;uniform float hzG;float hzT;\n'+f.replace(a,`{vec2 hp=vWpO.xz-hzR.xy;vec2 hd=vec2(abs(dot(hp,hzR.zw)),abs(dot(hp,vec2(-hzR.w,hzR.z))))-hzS.xy;
+ hzT=hzS.w*smoothstep(0.0,hzS.z,length(max(hd,0.0)));}
+ `+a+'gGen*=1.0-hzT*hzG;')
+   .replace(/vec3 ph=texture2D\(fMap,(wq\/vec2\([^)]*\))\)/,'vec3 ph=texture2D(fMap,$1,hzT*hzP.z)')
+   .replace(c,'vec2 sgx=dFdx(wq)*(1.0+hzT*hzP.z*1.6),sgy=dFdy(wq)*(1.0+hzT*hzP.z*1.6);');
+  const o=f.lastIndexOf('#include <opaque_fragment>');
+  if(o>=0)f=f.slice(0,o)+`if(hzT>0.0){float hL=dot(outgoingLight,vec3(.2126,.7152,.0722));
+  outgoingLight=mix(outgoingLight,mix(outgoingLight,vec3(hL),hzP.y)*(1.0-hzP.x),hzT*hzP.w);}
+ `+f.slice(o);
+  sh.fragmentShader=f;window.RC_F225.shader=(window.RC_F225.shader||0)+1};
+ m.customProgramCacheKey=()=>pk()+'_f225';return m}
+window.RC_F225={on:F225,WIN,HZ,key:'',skipBld:0,skipTree:0,rebuilt:0,shader:0,err:null,in:(x,y)=>{const w=window.RC_F225.w;return !w||winIn(w,x,y)}};
 // ---------- dekodéry (formát data.js, rovnaké ako realism.js) ----------
 function b64u(b){const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u}
 function ints(b){const u=b64u(b),o=[];let v=0,m=1;for(let i=0;i<u.length;i++){const c=u[i];v+=(c&127)*m;if(c&128){m*=128;continue}o.push(v%2?-(v+1)/2:v/2);v=0;m=1}return o}
@@ -1958,22 +2006,50 @@ async function make(S,sl){
  const live=new Set(),cvs=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;live.add(c);return c},free=c=>{if(!c)return;c.width=c.height=0;live.delete(c)};
  const timed=(n,f)=>{const t=performance.now();try{f()}catch(e){console.error(n,e);ST.errors.push(n+': '+e.message)}ST.buildMs[n]=Math.round(performance.now()-t)};
  const env={};let seed=7;
+ // fro-225: výsek tejto bitky (null = celé mesto ako predtým); RC_KEEP číta real_bld.js a stromy v real.js
+ const win=winOf();window.RC_F225.w=win;window.RC_KEEP=win?(x,y)=>winIn(win,x,y):null;
+ if(!HZ.R.value){HZ.R.value=new T3.Vector4();HZ.S.value=new T3.Vector4();HZ.P.value=new T3.Vector4()}hzSet(win,W,H);
+ if(F225&&window.RC_V9G&&!RC_V9G.f225){const m0=RC_V9G.mat;RC_V9G.mat=function(){return hzMat(m0.apply(this,arguments))};RC_V9G.f225=1}
  // náhľad aj hra rátajú výšku rovnako (bilineárne z mriežky J.el mínus najnižší bod) — jednotky stoja presne na novej zemi
  const C={T3,G,W,H,RC,D:S.D,...dec,hAt:(X,Y)=>v3H(X,Y),rnd:()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296},hash,cen,ST,REAL:{},
   sc:S.sc,R,MAXANI:R.capabilities.getMaxAnisotropy(),timed,tick:later,mem:()=>{},cvs,free,
   setSky:(c)=>{env.sky=c},setEnv:E=>{env.envT=E.envT;env.hz=E.hz.clone();const d=E.sun.clone();if(d.y<.47)d.y=.47;env.sun=d.normalize()}};
- await window.RC_BUILD_REAL(C);
+ try{await window.RC_BUILD_REAL(C)}finally{window.RC_KEEP=null}
+ fin(G.real,R,live,free,ST);
+ let nB=0,nT=0;G.real.traverse(o=>{if(/^bld_/.test(o.name||''))nB++;if(o.isInstancedMesh&&/^stromy7$/.test(o.name||''))nT+=o.count});
+ window.RC_F225.skipBld=ST.f225Skip||0;window.RC_F225.skipTree=ST.f225TreeSkip||0;
+ return {G,ST,env,sl,C,live,cvs,free,key:winKey(win),ms:Math.round(performance.now()-t0),nBldMesh:nB,nTrees:ST.nTrees||nT};
+}
+function fin(root,R,live,free,ST){
  // fro-125: textúry z plátna, ktoré ešte nie sú na GPU (okenný atlas, procedurálne steny dlaždice/obklad/sklo/drevo), najprv nahrať —
  // uvoľnené plátno 0 × 0 by sa nahralo ako čierna textúra (čierne okná a steny = „čierne prerušované čiary pri pätách budov“)
- {const up=new Set();G.real.traverse(o=>{if(!o.material)return;for(const m of Array.isArray(o.material)?o.material:[o.material])for(const k in m){const t=m[k];if(t&&t.isTexture&&t.image&&live.has(t.image))up.add(t)}});
+ {const up=new Set();root.traverse(o=>{if(!o.material)return;for(const m of Array.isArray(o.material)?o.material:[o.material])for(const k in m){const t=m[k];if(t&&t.isTexture&&t.image&&live.has(t.image))up.add(t)}});
   for(const t of up){try{R.initTexture(t);t.source.data={width:t.image.width,height:t.image.height}}catch(e){ST.errors.push('textúra: '+e.message)}}ST.texUp=up.size}
  for(const c of live)free(c);
  // po nahratí na GPU uvoľniť JS kópie vrcholov (ako náhľad v8) — ohraničenia sa spočítajú vopred
- {function rel(){this.array=null}G.real.traverse(o=>{const g=o.geometry;if(!g||!g.attributes)return;if(!g.boundingSphere)g.computeBoundingSphere();
+ {function rel(){this.array=null}root.traverse(o=>{const g=o.geometry;if(!g||!g.attributes)return;if(!g.boundingSphere)g.computeBoundingSphere();
   for(const k in g.attributes)g.attributes[k].onUpload(rel);if(g.index)g.index.onUpload(rel);
   if(o.isInstancedMesh){o.instanceMatrix.onUpload(rel);if(o.instanceColor)o.instanceColor.onUpload(rel)}})}
- let nB=0,nT=0;G.real.traverse(o=>{if(/^bld_/.test(o.name||''))nB++;if(o.isInstancedMesh&&/^stromy7$/.test(o.name||''))nT+=o.count});
- return {G,ST,env,sl,ms:Math.round(performance.now()-t0),nBldMesh:nB,nTrees:ST.nTrees||nT};
+}
+// fro-225: iný výsek v tom istom meste (iný smer útoku) → prestavať len budovy a stromy (zem, obloha a snímka ostávajú).
+//  Budovy (real_bld.js) aj stromy (trees7 z real.js) pridávajú do C.G.real → dočasne sa podstrčí nová skupina.
+//  Staré geometrie sa uvoľnia z GPU; zdieľané materiály a textúry (PBR) ostávajú.
+const VOL=o=>/^(bld_|komin|stromy7)/.test(o.name||'');
+async function rewin(w){
+ const win=winOf(),key=winKey(win);if(w.key===key)return;
+ const C=w.C,root=w.G.real,old=root.children.filter(VOL),t0=performance.now();
+ if(!window.RC_BUILD_BLD||!(window.RC_TREES7||!window.V7)){w.ST.errors.push('f225: prestavba nedostupná');return}
+ for(const o of old){root.remove(o);o.traverse(q=>{if(q.geometry)q.geometry.dispose();if(q.isInstancedMesh&&q.dispose)q.dispose()})}
+ const tmp=new THREE.Group();window.RC_F225.w=win;window.RC_KEEP=win?(x,y)=>winIn(win,x,y):null;
+ const ST=w.ST;ST.f225Skip=0;ST.f225TreeSkip=0;
+ C.G.real=tmp;
+ try{try{window.RC_BUILD_BLD(C)}catch(e){ST.errors.push('f225 budovy: '+e.message)}
+  if(window.V7&&window.RC_TREES7){try{await window.RC_TREES7()}catch(e){ST.errors.push('f225 stromy: '+e.message)}}}
+ finally{C.G.real=root;window.RC_KEEP=null}
+ fin(tmp,V3.R,w.live,w.free,ST);
+ for(const o of tmp.children.slice())root.add(o);
+ hzSet(win,w.C.W,w.C.H);w.key=key;window.RC_F225.rebuilt++;window.RC_F225.skipBld=ST.f225Skip||0;window.RC_F225.skipTree=ST.f225TreeSkip||0;
+ window.RC_F225.rebuildMs=Math.round(performance.now()-t0);
 }
 // svetlo, hmla a renderer podľa v8; hemi/slnko/okolie sú objekty scény 3D bitky
 function look(S,w){
@@ -1992,6 +2068,9 @@ function look(S,w){
 async function build(S){
  const sl=S.br;S.brT0=performance.now();await later();let w=WORLD[sl];
  if(!w)w=WORLD[sl]=await (WORLD['p_'+sl]||(WORLD['p_'+sl]=make(S,sl).catch(e=>{delete WORLD['p_'+sl];throw e})));
+ if(V3.S!==S)return;
+ // fro-225: svet postavený pre iný výsek (alebo s/bez &f225) → prestavať budovy a stromy
+ if(w.key!==winKey(winOf()))await rewin(w);
  if(V3.S!==S)return;
  S.sc.add(w.G.real);look(S,w);S.brW=w;S.nBld=w.ST.nBldData;S.nTree=w.nTrees;
  S.cs.pitch=CAM.def;S.cs.dist=fw2d(S,CAM.fwDef);S.brCamK='';cam(S);
@@ -2047,11 +2126,14 @@ function info(S){
  const c=S.cs,R=V3.R;
  return {built:true,slug:w.sl,ms:w.ms,errors:w.ST.errors.slice(0,8),bld:w.ST.nBldData,bldScene:w.ST.nBldScene,trees:w.nTrees,ortho:w.ST.orthoTiles||'',orthoHi:w.ST.orthoHi||'',
   stream:w.ST.orthoStream||null,v9:window.V9?(w.ST.v9||{on:true}):null,pitchDeg:+(c.pitch>=CAM.p90-1e-4?90:c.pitch*180/Math.PI).toFixed(2),frameW:Math.round(S.brFw||0),fov:S.cam.fov,
-  tm:R.toneMapping,exp:R.toneMappingExposure,pr:R.getPixelRatio(),fadeCells:w.ST.treeFadeCells||0,inScene:!!w.G.real.parent};
+  tm:R.toneMapping,exp:R.toneMappingExposure,pr:R.getPixelRatio(),fadeCells:w.ST.treeFadeCells||0,inScene:!!w.G.real.parent,
+  f225:{on:F225,key:w.key,skipBld:window.RC_F225.skipBld,skipTree:window.RC_F225.skipTree,rebuilt:window.RC_F225.rebuilt,shader:window.RC_F225.shader,err:window.RC_F225.err,bldScene:w.ST.nBldScene}};
 }
 // fro-156: pôdorysy 3D budov (m bojiska J) pre kresbovú masku figúrok v 3d_battle_view.js (v3RB)
 function polys(){const RC=window.REAL_CITY;return RC&&RC.b?lines(RC.b,1,RC.q).map(r=>r.p):[]}
 // fro-180: pôdorysy s výškou (m) — zakrytie čaty budovou zo smeru kamery (v3Occl v 3d_battle_view.js, test t_v44_unit_road)
 function hpolys(){const RC=window.REAL_CITY;if(!RC||!RC.b||!RC.ba)return [];const BA=ints(RC.ba);return lines(RC.b,1,RC.q).map((r,i)=>({p:r.p,h:(BA[i*6]||0)/10}))}
-return {build,drop,plain,detach,cam,tick:frame,info,CAM,LOOK,fw2d,hfov,polys,hpolys};
+// fro-225: test — prestavba pre aktuálne B.real.F (iný smer útoku v tom istom meste)
+const f225rewin=()=>V3.S&&V3.S.brW?rewin(V3.S.brW).then(()=>{V3.R.shadowMap.needsUpdate=true;return window.RC_F225.rebuilt}):Promise.resolve(-1);
+return {build,drop,plain,detach,cam,tick:frame,info,CAM,LOOK,fw2d,hfov,polys,hpolys,f225rewin};
 })();

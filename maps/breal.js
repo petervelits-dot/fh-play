@@ -1070,7 +1070,15 @@ ST.nBldScene=ok;CURB=-1;
 window.RC_VARS.wcell=WCELL;
 // hradby bez tagu building, časti budov (building:part) vyššie ako 12 m, komíny
 for(const w of TG.walls||[]){const P=norm(w.p);if(P)try{wallPoly(P.pts,w.h||7,Math.round(P.pts[0][0]*31+P.pts[0][1]));CNT.spec.hradba=(CNT.spec.hradba||0)+1}catch(e){ST.errors.push('hradba: '+e.message)}}
+// fro-215: building:part (k='part', ≥ 12 m) je časť bežnej (modernej) budovy — kreslí sa ako jednoduchý hranol s plochou strechou.
+// Predtým išla cez special(…,'tower') = stredoveká kamenná veža s cimburím každých 1,8 m (v Bratislave 503 častí, 51 km obvodu,
+// ~1,3 mil. trojuholníkov → sekanie pri posúvaní). Časti hradu/kostola/veže (k castle/church/tower) ostávajú po starom.
+// &f215=0 = stav pred fro-215.
+const F215=!/[?&]f215=0(&|$)/.test(location.search),F215C=['#dcd8cf','#d2d4d4','#e3ddd0','#c9cdd0','#d8d0c2'];
+window.RC_F215={on:F215,parts:0,old:0};
 for(const p of TG.parts||[]){if(p.k==='part'&&p.h<12)continue;const P=norm(p.p);if(!P)continue;const fake={i:100000+Math.round(P.pts[0][0]*7),h:p.h,ang:0,roof:p.rs==='pyramidal'?2:0};
+ if(F215&&p.k==='part'){try{const hi=p.h>=40;shell(fake,P,{wall:hi?'glass':'plaster',col:rgbJ(hi?'#aeb8c0':pick(F215C,h2(fake.i,3)),fake.i),hTot:p.h,roof:0,rmat:'gravel',rcol:rgbJ('#8f8d88',fake.i),par:.4,sokel:null});RC_F215.parts++}catch(e){ST.errors.push('časť: '+e.message)}continue}
+ RC_F215.old++;
  try{special(fake,P,fake.i,p.k==='church'?'church':p.k==='castle'?'castle':'tower')}catch(e){ST.errors.push('časť: '+e.message)}}
 for(const c of TG.chim||[]){const g=new T3.CylinderGeometry(c.r*.55,c.r,c.h,18,1,true);g.translate(c.x-W/2,hAt(c.x,c.y)+c.h/2-.5,c.y-H/2);
  const m=new T3.Mesh(g,new T3.MeshStandardMaterial({color:c.k==='chimney'?0x9a948c:0xc8c4bc,roughness:.9}));m.castShadow=m.receiveShadow=true;m.name='komin';G.real.add(m);CNT.chim++}

@@ -721,6 +721,18 @@ function inset(pts,d){const N=pts.length,out=[];
   let mx=n1x+n2x,my=n1y+n2y,lm=Math.hypot(mx,my);if(lm<1e-6){mx=n1x;my=n1y;lm=1}mx/=lm;my/=lm;
   const k=Math.max(.35,mx*n1x+my*n1y),dd=Math.min(d/k,d*2.5);out.push([b[0]-mx*dd,b[1]-my*dd])}
  return out}
+// fro-223: odsadenie obrysu pre strechu roof 3 — d z priemernej šírky krídla (2·plocha/obvod), platné len ak odsadený
+// obrys zachová smer hrán a nepretína sa (inak menšie d, nakoniec null = plochá strecha)
+function segX(a,b,c,d){const o=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);return o(a,b,c)*o(a,b,d)<0&&o(c,d,a)*o(c,d,b)<0}
+function insetRoof(pts,tp,maxH){const N=pts.length;let A=0,L=0;for(let i=0;i<N;i++){const a=pts[i],c=pts[(i+1)%N];A+=a[0]*c[1]-c[0]*a[1];L+=Math.hypot(c[0]-a[0],c[1]-a[1])}
+ A=Math.abs(A)/2;let d=Math.min(6,.46*(2*A/Math.max(L,1)),maxH/tp);
+ for(let t=0;t<4&&d>=.9;t++,d*=.6){const I=inset(pts,d);let ok=true,B=0;
+  for(let i=0;i<N&&ok;i++){const a=pts[i],c=pts[(i+1)%N],ia=I[i],ic=I[(i+1)%N];B+=ia[0]*ic[1]-ic[0]*ia[1];
+   if((c[0]-a[0])*(ic[0]-ia[0])+(c[1]-a[1])*(ic[1]-ia[1])<=0)ok=false}
+  if(!ok||B<=0)continue;
+  for(let i=0;i<N&&ok;i++)for(let j=i+2;j<N;j++){if(i===0&&j===N-1)continue;if(segX(I[i],I[(i+1)%N],I[j],I[(j+1)%N])){ok=false;break}}
+  if(ok)return {I,d}}
+ return null}
 function norm(p){let n=p.length/2;if(n>3&&Math.abs(p[0]-p[n*2-2])+Math.abs(p[1]-p[n*2-1])<.05)n--;
  let pts=[];for(let i=0;i<n;i++){const x=p[i*2],y=p[i*2+1],l=pts[pts.length-1];if(!l||Math.abs(l[0]-x)+Math.abs(l[1]-y)>.05)pts.push([x,y])}
  if(pts.length<3)return null;let A=0;for(let i=0;i<pts.length;i++){const a=pts[i],c=pts[(i+1)%pts.length];A+=a[0]*c[1]-c[0]*a[1]}
@@ -735,6 +747,12 @@ const BB=POL.map((P,i)=>{if(!P)return null;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for
  return [x0,y0,x1,y1,(x0+x1)/2,(y0+y1)/2]});
 function inOther(x,y,self){const a=GRID.get(Math.floor(y/GC)*GW+Math.floor(x/GC));if(!a)return -1;
  for(const j of a){if(j===self)continue;const b=BB[j];if(x<b[0]||x>b[2]||y<b[1]||y>b[3])continue;if(pip(x,y,POL[j].pts))return j}return -1}
+// fro-223: podiel pôdorysu P (vzorky ~1 m, najviac ~maxN) ležiaci v iných budovách (len indexy < lim) a najvyššia z nich
+function covBy(P,self,lim,maxN){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of P.pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}
+ const st=Math.max(.8,Math.sqrt(P.area/(maxN||150)));let n=0,k=0,hm=0;
+ for(let y=y0+st/2;y<y1;y+=st)for(let x=x0+st/2;x<x1;x+=st){if(!pip(x,y,P.pts))continue;n++;const a=GRID.get(Math.floor(y/GC)*GW+Math.floor(x/GC));if(!a)continue;
+  for(const j of a){if(j===self||j>=lim)continue;const b=BB[j];if(!b||x<b[0]||x>b[2]||y<b[1]||y>b[3])continue;if(pip(x,y,POL[j].pts)){k++;hm=Math.max(hm,RBLD[j].h||0);break}}}
+ return {f:n?k/n:0,h:hm,n}}
 // varianty: hash z ID, susedia (do 30 m, rovnaký typ) nesmú mať rovnaký variant ani farbu
 const VARI=new Int16Array(RBLD.length).fill(-1),COLI=new Int16Array(RBLD.length).fill(-1),GRP=RBLD.map(grp);
 function palOf(g,v){const V=VAR[g]&&VAR[g][v];return V&&V.pal?PAL[V.pal]:null}
@@ -784,10 +802,14 @@ function shell(b,P,o){
  const ext=(ux,uy)=>{let a=1e9,bb=-1e9,c=1e9,d=-1e9;for(const q of pts){const du=(q[0]-cx)*ux+(q[1]-cy)*uy,dv=-(q[0]-cx)*uy+(q[1]-cy)*ux;a=Math.min(a,du);bb=Math.max(bb,du);c=Math.min(c,dv);d=Math.max(d,dv)}return [a,bb,c,d]};
  let e=ext(ux,uy);if((e[3]-e[2])>(e[1]-e[0])*1.05){an+=Math.PI/2;ux=Math.cos(an);uy=Math.sin(an);e=ext(ux,uy)}
  const uc=(e[0]+e[1])/2,vc=(e[2]+e[3])/2,hU=(e[1]-e[0])/2,hV=(e[3]-e[2])/2;
- let roof=o.noRoof?0:o.roof|0;if(hV<1.2)roof=0;
- let roofH=roof?hV*Math.tan((o.pitch||35)*Math.PI/180):0;roofH=Math.min(roofH,o.roofMax||Math.max(hTot*.6,3),o.roofCap||16);
+ let roof=o.noRoof?0:o.roof|0;if(hV<1.2&&roof!==3)roof=0;
+ // fro-223: roof 3 = valba z odsadenia obrysu (dvorové bloky z OSM relácií, ľubovoľný nekonvexný tvar): obrys na odkvape,
+ // obrys odsadený dovnútra o d vo výške odkvap + d·tg sklonu, plochý vrch — bez lámania podľa obdĺžnika okolo budovy
+ let IN=null,d3=0;const tp3=Math.tan((o.pitch||40)*Math.PI/180);
+ if(roof===3){const r3=insetRoof(pts,tp3,Math.min(o.roofMax||Math.max(hTot*.6,3),o.roofCap||16,Math.max(.6,hTot-2.4)));if(r3){IN=r3.I;d3=r3.d}else roof=0}
+ let roofH=roof===3?d3*tp3:roof?hV*Math.tan((o.pitch||35)*Math.PI/180):0;roofH=Math.min(roofH,o.roofMax||Math.max(hTot*.6,3),o.roofCap||16);
  let wallH=hTot-roofH;if(wallH<2.4&&!o.noRoof){wallH=2.4;roofH=roof?Math.max(.6,hTot-2.4):0}
- const tanp=roof?roofH/hV:0,eave=gmean+wallH;
+ const tanp=roof&&roof!==3?roofH/hV:0,eave=gmean+wallH;
  const f=(x,y)=>{if(!roof)return 0;const du=(x-cx)*ux+(y-cy)*uy-uc,dv=-(x-cx)*uy+(y-cy)*ux-vc;
   return roof===1?Math.max(0,tanp*(hV-Math.abs(dv))):Math.max(0,tanp*Math.min(hV-Math.abs(dv),hU-Math.abs(du)))};
  const Lh=(a,bv,k)=>{const nx=a*ux-bv*uy,ny=a*uy+bv*ux;return [nx,ny,k+nx*cx+ny*cy+a*uc+bv*vc]};
@@ -806,7 +828,7 @@ function shell(b,P,o){
  for(const R of regs){
   let Pp=P0;for(const hh of R.h){Pp=clip(Pp,hh[0],hh[1],hh[2]);if(Pp.length<3)break}
   if(Pp.length<3)continue;
-  if(!o.noRoof){const ct=Pp.map(q=>new T3.Vector2(q.x,q.y));let tr=[];try{tr=T3.ShapeUtils.triangulateShape(ct,[])}catch(err){tr=[]}
+  if(!o.noRoof&&roof!==3){const ct=Pp.map(q=>new T3.Vector2(q.x,q.y));let tr=[];try{tr=T3.ShapeUtils.triangulateShape(ct,[])}catch(err){tr=[]}
    const V=Pp.map(q=>[q.x-W/2,eave+f(q.x,q.y)+(roof?0:.02),q.y-H/2]);
    const U=Pp.map(q=>{const du=(q.x-cx)*ux+(q.y-cy)*uy,dv=-(q.x-cx)*uy+(q.y-cy)*ux;return roof?(R.face==='v'?[du/rr[0],dv/cosP/rr[1]]:[dv/rr[0],du/cosP/rr[1]]):[q.x/rr[0],q.y/rr[1]]});
    for(const t of tr){tri(RBk,V[t[0]],V[t[1]],V[t[2]],U[t[0]],U[t[1]],U[t[2]],rc,rc,rc,[0,1,0]);tris++}}
@@ -825,6 +847,14 @@ function shell(b,P,o){
    edges.push({ax:a.x,ay:a.y,cx:c.x,cy:c.y,len,dx:dx/len,dy:dy/len,gable:roof===1&&Math.max(ta,tc)>eave+par+.8,e:a.e});
   }
  }
+ // fro-223: strecha z odsadenia — šikmé pásy od odkvapu k odsadenému obrysu + plochý vrch
+ if(roof===3){const N3=pts.length,top=eave+roofH,sl=Math.hypot(d3,roofH);
+  for(let i=0;i<N3;i++){const j=(i+1)%N3,a=pts[i],c=pts[j],ia=IN[i],ic=IN[j],ex=c[0]-a[0],ey=c[1]-a[1],L=Math.hypot(ex,ey);if(L<.05)continue;
+   const dx=ex/L,dy=ey/L,nrm=[dy*.6,1,-dx*.6],pu=q=>((q[0]-a[0])*dx+(q[1]-a[1])*dy)/rr[0],v1=sl/rr[1];
+   quad(RBk,[a[0]-W/2,eave,a[1]-H/2],[c[0]-W/2,eave,c[1]-H/2],[ic[0]-W/2,top,ic[1]-H/2],[ia[0]-W/2,top,ia[1]-H/2],[0,0],[L/rr[0],0],[pu(ic),v1],[pu(ia),v1],rc,rc,rc,rc,nrm);tris+=2}
+  const ct=IN.map(q=>new T3.Vector2(q[0],q[1]));let tr=[];try{tr=T3.ShapeUtils.triangulateShape(ct,[])}catch(err){tr=[]}
+  const V=IN.map(q=>[q[0]-W/2,top,q[1]-H/2]),U=IN.map(q=>[q[0]/rr[0],q[1]/rr[1]]);
+  for(const t of tr){tri(RBk,V[t[0]],V[t[1]],V[t[2]],U[t[0]],U[t[1]],U[t[2]],rc,rc,rc,[0,1,0]);tris++}}
  // atika plochej strechy
  if(!roof&&par>0&&!o.noRoof){const I=inset(pts,.28),top=eave+par,pc=mul(wcol,.8);
   for(let i=0;i<N;i++){const j=(i+1)%N,a=pts[i],c=pts[j],ia=I[i],ic=I[j];
@@ -844,15 +874,21 @@ function slots(len,ax,ww,max,minEdge){const n=Math.max(0,Math.min(max,Math.floor
 
 // ======================= bežné budovy =======================
 function stdBuilding(b,P,i,scnCol){
- const g=GRP[i],V=VAR[g][VARI[i]],pal=V.pal?PAL[V.pal]:null;
+ // fro-223: skupina bez variantov fasády (spec = castle/ruins/monument v pokrytí scn) → staré mesto, variant 0
+ const g=VAR[GRP[i]]||!F223?GRP[i]:'old';if(F223&&(VARI[i]<0||!VAR[g][VARI[i]]))VARI[i]=0;if(F223&&COLI[i]<0)COLI[i]=0;
+ const V=VAR[g][VARI[i]],pal=V.pal?PAL[V.pal]:null;
  const wallMat=scnCol?'plaster':TG.mat[i]==='wood'?'wood':TG.mat[i]==='brick'?'brick':TG.mat[i]==='stone'?'stone':V.wall;
  const col=scnCol?scnCol:pal?rgbJ(pal[COLI[i]%pal.length],i):rgbJ(wallMat==='brick'?'#ffffff':wallMat==='wood'?'#f0e6da':'#f4f2ee',i,.97);
  CNT.facV.add(g+':'+VARI[i]);
  const hTot=Math.max(2.6,b.h||6);
  // strecha: tvar z dát / OSM, materiál a farba podľa typu a hashu
  let roof=b.roof|0;const rs=TG.rs[i];if(rs==='flat'||rs==='skillion')roof=0;else if(rs==='gabled')roof=1;else if(rs==='hipped'||rs==='pyramidal'||rs==='half-hipped')roof=2;
+ // fro-223: kúsok budovy z OSM relácie (fro-212; dvorový blok, často nekonvexný) — šikmá strecha z odsadenia obrysu namiesto
+ // plochej (v scn vyzerala ako hranol pod snímkou šikmej strechy) alebo sedla/valby z obdĺžnika (lámala sa); &f223=0 = po starom
+ const REL=F223&&TG.rel&&TG.rel[i]&&g!=='garage'&&rs!=='flat'&&rs!=='skillion'&&(roof>0||!!rs||g==='old'||g==='house'||g==='church');
+ if(REL){roof=3;RC_F223.rel3++}
  // fro-121 (v8): bez tvaru v OSM rozhodne snímka — dve polovice s rozdielnym jasom = sedlová strecha (škridla), inak plochá
- let PG=null;if(!rs&&roof===0&&g!=='garage'&&window.RC_ORTHO&&RC_ORTHO.pitch){PG=RC_ORTHO.pitch(P,pip,longAng(b,P.pts));if(PG&&PG.gable){roof=1;CNT.gableOrtho=(CNT.gableOrtho||0)+1}}
+ let PG=null;if(!REL&&!rs&&roof===0&&g!=='garage'&&window.RC_ORTHO&&RC_ORTHO.pitch){PG=RC_ORTHO.pitch(P,pip,longAng(b,P.pts));if(PG&&PG.gable){roof=1;CNT.gableOrtho=(CNT.gableOrtho||0)+1}}
  const pitch=roof===2?(rs==='pyramidal'?45:30+h2(i,5)*10):g==='old'?42+h2(i,5)*8:g==='house'?35+h2(i,5)*10:28;
  let rmat;const r6=h2(i,6);
  if(roof){rmat=g==='old'?(r6<.55?'tile':r6<.8?'beaver':'metal'):g==='house'?(r6<.5?'tile':r6<.72?'metal':r6<.9?'shingle':'beaver'):g==='ind'||g==='garage'?(r6<.6?'metal':'tile'):(r6<.5?'tile':'metal')}
@@ -880,7 +916,8 @@ function stdBuilding(b,P,i,scnCol){
  const y0=S_.gmean;
  for(const e of open){
   const isMain=e===main;
-  if(V.win===null){continue}
+  // fro-223: kostol v pokrytí scn (ako stará budova) bez mriežky okien podlaží — hladké steny lodí
+  if(V.win===null||F223&&(TG.k[i]==='church'||GRP[i]==='church')){continue}
   // rodinné domy a staré mesto: 1–3 okná na stenu podľa dĺžky; štítové steny 1 okno v podkroví, bez mriežky
   const maxW=g==='house'?(e.len<5?1:e.len<9?2:3):g==='old'?99:99;
   for(let fl=0;fl<floors;fl++){
@@ -1060,23 +1097,53 @@ function wallPoly(pts,hgt,id){const B=bk('w_rubble'),col=rgbJ(pick(STONE,h2(id,1
 let ok=0;
 // fro-135: skúška prekreslenej snímky (&scn=1|2) — budovy v obdĺžniku (src/breal/scn.js)
 const SCN=window.RC_SCN&&RC_SCN.on()?RC_SCN:null;
-function scnBuilding(b,P,i){const rgb=SCN.colOf(P,pip),col=SCN.wallCol(rgb);SCN.ST().bld++;
+// fro-223: v pokrytí scn padali všetky špeciálne budovy (VAR['spec'] neexistuje → chyba, budova chýbala; BA 116, aj kostoly):
+// veža/komín/hradba idú cez special() ako bez scn; kostol, castle/ruins/monument ako bežná stará budova so strechou zo snímky
+// (special() kostola má vlastné PBR strechy — medená zelená/bridlica nesedia so snímkou; veže kostolov sú v parts a ostávajú)
+const F223=!/[?&]f223=0(&|$)/.test(location.search);window.RC_F223={on:F223,rel3:0,spec:0,relSkip:0,partSkip:0};
+function scnBuilding(b,P,i){if(F223){const k=TG.k[i];if(k==='tower'||k==='chimney'||k==='wall'){RC_F223.spec++;return special(b,P,i,k||'church')}}const rgb=SCN.colOf(P,pip),col=SCN.wallCol(rgb);SCN.ST().bld++;
  if(SCN.MODE===2)return shell(b,P,{wall:'plaster',col,hTot:Math.max(2,Math.min(4,(b.h||6)*.3)),roof:0,rmat:'scn',rcol:[1,1,1],par:0,sokel:null});
  return stdBuilding(b,P,i,col)}
 for(const b of RBLD){const i=b.i,P=POL[i];if(!P)continue;let r=null;CURB=i;
+ // fro-223: kúsok relácie, ktorého väčšina leží v inej (skoršej) budove, sa nekreslí druhýkrát
+ if(F223&&TG.rel&&TG.rel[i]&&covBy(P,i,i,120).f>=.5){RC_F223.relSkip++;continue}
  try{const k=TG.k[i];r=SCN&&SCN.bldIn(P)?scnBuilding(b,P,i):k?special(b,P,i,k):(GRP[i]==='church'?special(b,P,i,'church'):stdBuilding(b,P,i))}catch(e){r=null;if(ST.errors.length<5)ST.errors.push('budova '+i+': '+e.message)}
  if(r&&r.tris>0)ok++}
 ST.nBldScene=ok;CURB=-1;
 window.RC_VARS.wcell=WCELL;
 // hradby bez tagu building, časti budov (building:part) vyššie ako 12 m, komíny
 for(const w of TG.walls||[]){const P=norm(w.p);if(P)try{wallPoly(P.pts,w.h||7,Math.round(P.pts[0][0]*31+P.pts[0][1]));CNT.spec.hradba=(CNT.spec.hradba||0)+1}catch(e){ST.errors.push('hradba: '+e.message)}}
+// fro-224: building:part ≥ 12 m podľa nadradenej budovy (geometricky: budova, v ktorej leží väčšina pôdorysu časti):
+//  - kostol/katedrála/kaplnka, hrad, veža, ruina, pamätník (TG.k alebo trieda kostol) → pôvodný podrobný štýl (special … 'tower'),
+//    rovnako kompaktná (≤ 260 m²) časť starej budovy vyššia o ≥ 6 m ako budova (veža radnice, kostolná veža bez tagu);
+//  - ostatné (moderné) → bežná budova tým istým kódom ako ostatné domy (stdBuilding: strecha zo snímky scn/ortho/v9, steny,
+//    okná podľa skupiny nadradenej budovy); tvar strechy z časti (roof:shape);
+//  - časť mimo budov → hranol z fro-215. &f224=0 = stav po fro-215.
+const F224=!/[?&]f224=0(&|$)/.test(location.search);window.RC_F224={on:F224,std:0,old:0,prism:0};
+function partPar(P){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const q of P.pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])}
+ const st=Math.max(.7,Math.sqrt(P.area/100)),cnt=new Map();let n=0;
+ for(let y=y0+st/2;y<y1;y+=st)for(let x=x0+st/2;x<x1;x+=st){if(!pip(x,y,P.pts))continue;n++;const j=inOther(x,y,-1);if(j>=0)cnt.set(j,(cnt.get(j)||0)+1)}
+ let pj=-1,pc=0;for(const [j,c] of cnt)if(c>pc){pc=c;pj=j}return n&&pc>=.3*n?pj:-1}
+function partOld(j,P,p){const k=TG.k[j];if(k&&k!=='chimney')return true;if(GRP[j]==='church')return true;
+ return GRP[j]==='old'&&P.area<=260&&p.h>=(RBLD[j].h||0)+6}
+function partStd(p,P,j){const B=RBLD[j],fb={i:j,cls:B.cls,h:p.h,roof:0,ang:B.ang,rcol:B.rcol,year:B.year};
+ const col=SCN&&SCN.bldIn(P)?SCN.wallCol(SCN.colOf(P,pip)):null;
+ // tvar strechy z časti, nie z nadradenej budovy (stdBuilding číta TG.rs[i])
+ const rs0=TG.rs[j];TG.rs[j]=p.rs||undefined;try{return stdBuilding(fb,P,j,col)}finally{TG.rs[j]=rs0}}
 // fro-215: building:part (k='part', ≥ 12 m) je časť bežnej (modernej) budovy — kreslí sa ako jednoduchý hranol s plochou strechou.
 // Predtým išla cez special(…,'tower') = stredoveká kamenná veža s cimburím každých 1,8 m (v Bratislave 503 častí, 51 km obvodu,
 // ~1,3 mil. trojuholníkov → sekanie pri posúvaní). Časti hradu/kostola/veže (k castle/church/tower) ostávajú po starom.
 // &f215=0 = stav pred fro-215.
 const F215=!/[?&]f215=0(&|$)/.test(location.search),F215C=['#dcd8cf','#d2d4d4','#e3ddd0','#c9cdd0','#d8d0c2'];
 window.RC_F215={on:F215,parts:0,old:0};
-for(const p of TG.parts||[]){if(p.k==='part'&&p.h<12)continue;const P=norm(p.p);if(!P)continue;const fake={i:100000+Math.round(P.pts[0][0]*7),h:p.h,ang:0,roof:p.rs==='pyramidal'?2:0};
+for(const p of TG.parts||[]){if(p.k==='part'&&p.h<12)continue;const P=norm(p.p);if(!P)continue;
+ // fro-223: časť (building:part) väčšinou vnútri budovy, ktorá už má vlastnú strechu, a nie o > 4 m vyššia = dvojitá geometria
+ // (plochý hranol trčal zo šikmej strechy) → nekreslí sa; vyššie časti (veže, kupoly) ostávajú
+ if(F223&&p.k==='part'){const c=covBy(P,-1,1e9,150);if(c.f>=.5&&p.h<=c.h+4){RC_F223.partSkip++;continue}}const fake={i:100000+Math.round(P.pts[0][0]*7),h:p.h,ang:0,roof:p.rs==='pyramidal'?2:0};
+ if(F224&&p.k==='part'){const pj=partPar(P);
+  if(pj>=0&&!partOld(pj,P,p)){try{partStd(p,P,pj);RC_F224.std++}catch(e){ST.errors.push('časť: '+e.message)}continue}
+  if(pj>=0){RC_F224.old++;try{special(fake,P,fake.i,'tower')}catch(e){ST.errors.push('časť: '+e.message)}continue}
+  RC_F224.prism++}
  if(F215&&p.k==='part'){try{const hi=p.h>=40;shell(fake,P,{wall:hi?'glass':'plaster',col:rgbJ(hi?'#aeb8c0':pick(F215C,h2(fake.i,3)),fake.i),hTot:p.h,roof:0,rmat:'gravel',rcol:rgbJ('#8f8d88',fake.i),par:.4,sokel:null});RC_F215.parts++}catch(e){ST.errors.push('časť: '+e.message)}continue}
  RC_F215.old++;
  try{special(fake,P,fake.i,p.k==='church'?'church':p.k==='castle'?'castle':'tower')}catch(e){ST.errors.push('časť: '+e.message)}}
@@ -1867,8 +1934,12 @@ function lines(b,Hn,q){const a=ints(b),out=[];let i=0,fx=0,fy=0;q=q||1;
  while(i<a.length){const h=a.slice(i,i+Hn);i+=Hn;const n=a[i++];let x=fx+a[i++],y=fy+a[i++];fx=x;fy=y;const p=[x/q,y/q];
   for(let k=1;k<n;k++){x+=a[i++];y+=a[i++];p.push(x/q,y/q)}out.push({h,p})}
  return out}
+// fro-223: &f212=0 = bez budov doplnených z OSM relácií (fro-212 ich pridal na koniec zoznamu b, indexy ≥ n0) — na porovnanie
+const F212=!/[?&]f212=0(&|$)/.test(location.search);
 function decode(RC){
- const RB=lines(RC.b,1,RC.q),BA=ints(RC.ba);
+ let RB=lines(RC.b,1,RC.q);const BA=ints(RC.ba);
+ const fr=RC.stat&&RC.stat.fro212;window.RC_F212={on:F212,added:fr?fr.pieces_added:0,n0:RB.length-(fr?fr.pieces_added:0)};
+ if(!F212&&fr)RB=RB.slice(0,RB.length-fr.pieces_added);
  return {RBLD:RB.map((r,i)=>({cls:r.h[0],p:r.p,h:BA[i*6]/10,src:BA[i*6+1],roof:BA[i*6+2],rcol:RC.bc&&RC.bc[i]?RC.bc[i]:RC.rcol[BA[i*6+3]],ang:BA[i*6+4],year:BA[i*6+5],i})),
   RLU:lines(RC.lu,1,RC.q).map(r=>({c:r.h[0],p:r.p})),
   RRD:lines(RC.rd,3,RC.q).map(r=>({c:r.h[0],w:r.h[1]/10,br:!!r.h[2],p:r.p})),

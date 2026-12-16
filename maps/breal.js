@@ -1940,9 +1940,13 @@ const W0=()=>window.REAL_CITY.w,H0=()=>window.REAL_CITY.h;
 //  + okraj WIN.M m; mimo neho plochá snímka (scn, inak ortho) s oparom: stmavenie, menej sýtosti, rozmazanie (WIN.k),
 //  plynulý prechod cez WIN.tr m. Len kresba — kolízie, pohyb aj dáta budov (polys/hpolys) ostávajú celé.
 //  Predvolene VYPNUTÉ (zapnutie natrvalo rozhodne Peter): &f225=1 zapne, &f225=0 vypne; ladenie window.RC_F225 (WIN).
-// photo: mimo výseku snímka namiesto generovanej zeme v9 — meranie fro-225: na M1 headless špičky ~130 ms pri posúvaní (24–32 fps),
-//  preto predvolene 0 (zem v9 + opar, plynulé); &f225p=1 zapne (rozhodne Peter, DECISIONS_NEEDED). V pokrytí scn je obrázok scn tak či tak.
-const WIN={def:false,M:150,tr:60,k:.3,dark:.26,sat:.38,blur:2.2,photo:new URLSearchParams(location.search).get('f225p')==='1'};
+// photo: mimo výseku snímka namiesto generovanej zeme v9. fro-227: GPU časovače (EXT_disjoint_timer_query) — snímka je najlacnejšia
+//  (TN posun: ~16 ms GPU/snímku vs. zem v9 + opar ~23 ms vs. bez výseku ~21 ms), bez GPU špičiek; „špičky 130 ms“ z fro-225 boli
+//  takt snímok headless prehliadača na Macu (aj prázdna stránka bez WebGL mala 11–20 fps), nie kresba. Navyše mimo výseku ukáže
+//  skutočné strechy a stromy zo snímky namiesto sivých plôch tried zeme v9 (šev v BA). Predvolene 1; &f225p=0 = zem v9 + opar.
+const WIN={def:false,M:150,tr:60,k:.3,dark:.26,sat:.38,blur:2.2,photo:new URLSearchParams(location.search).get('f225p')!=='0'};
+// fro-227: ladenie z adresy — &f225b=<rozmazanie snímky mimo výseku (mip-bias)>, &f225k=<sila oparu 0–0,6>
+{const q=new URLSearchParams(location.search),b=parseFloat(q.get('f225b')),k=parseFloat(q.get('f225k'));if(b>=0&&b<=6)WIN.blur=b;if(k>=0&&k<=.6)WIN.k=k}
 const F225=(q=>q==='1'?true:q==='0'?false:WIN.def)(new URLSearchParams(location.search).get('f225'));
 // výsek v metroch bojiska J: stred, os útoku ex (jednotkový), polovičné rozmery s okrajom; null = celé mesto
 function winOf(){
